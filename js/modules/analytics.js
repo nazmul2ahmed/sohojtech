@@ -597,6 +597,9 @@ function renderAnaBody() {
             ${filteredStock.length ? filteredStock.map(inv => {
               const suggestedAction = inv.isDead ? 'ডিসকাউন্ট/প্রমোশন' : inv.daysLeft !== null && inv.daysLeft <= 60 ? 'রিটার্ন/রিপ্লেস' : 'পর্যবেক্ষণ';
               const action = stockActions[inv.medId] || suggestedAction;
+              const lastSoldLabel = inv.neverSold
+                ? 'সর্বশেষ বিক্রি: কখনো বিক্রি হয়নি'
+                : `সর্বশেষ বিক্রি: ${inv.lastSoldDate}`;
               const elapsedLabel = inv.neverSold ? 'কখনো বিক্রি হয়নি' :
                 `${inv.daysSinceLastSold} দিন · ${inv.weeksSinceLastSold} সপ্তাহ · ${inv.monthsSinceLastSold} মাস`;
               const purchaseCadence = inv.averagePurchaseIntervalDays === null
@@ -621,7 +624,7 @@ function renderAnaBody() {
                 <td class="px-3 py-2 text-right font-mono font-semibold">৳${fmt(inv.costValue || 0)}</td>
                 <td class="px-3 py-2 text-right font-mono">${fmt(inv.soldQty)} / ${fmt(inv.velocity)}</td>
                 <td class="px-3 py-2 text-slate-600 dark:text-slate-300">
-                  <div>${esc(inv.lastSoldDate)}</div>
+                  <div>${esc(lastSoldLabel)}</div>
                   <div class="text-[10px] text-slate-400">${esc(elapsedLabel)}</div>
                 </td>
                 <td class="px-3 py-2"><span class="inline-flex rounded-full px-2 py-1 ${expiryClass}">${esc(expiryLabel)}</span></td>
