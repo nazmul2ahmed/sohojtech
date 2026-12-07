@@ -6,6 +6,58 @@
 // ✅ Step 29 আপডেট: Dashboard → Analytics রিপোর্ট নেভিগেশন কার্ড যুক্ত
 // ════════════════════════════════════════════════════════════
 
+function computeInMemoryDashboardSummary(state, fromDate, toDate) {
+  const safeArray = value => Array.isArray(value) ? value : [];
+  const start = fromDate || todayStr();
+  const end = toDate || todayStr();
+  const incomes = safeArray(state.incomes).filter(i => i && i.date >= start && i.date <= end);
+  const expenses = safeArray(state.expenses).filter(e => e && e.date >= start && e.date <= end);
+
+  const incomeCategoryMap = {};
+  incomes.forEach(i => {
+    const category = String(i.category || 'অনির্দিষ্ট').trim() || 'অনির্দিষ্ট';
+    incomeCategoryMap[category] = round2((incomeCategoryMap[category] || 0) + (Number(i.amount) || 0));
+  });
+  const expenseCategoryMap = {};
+  expenses.forEach(e => {
+    const category = String(e.category || 'অনির্দিষ্ট').trim() || 'অনির্দিষ্ট';
+    expenseCategoryMap[category] = round2((expenseCategoryMap[category] || 0) + (Number(e.amount) || 0));
+  });
+
+  const incomeTotal = round2(incomes.reduce((sum, i) => sum + (Number(i.amount) || 0), 0));
+  const expenseTotal = round2(expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0));
+  const incomeCategories = Object.entries(incomeCategoryMap).sort((a, b) => b[1] - a[1]);
+  const expenseCategories = Object.entries(expenseCategoryMap).sort((a, b) => b[1] - a[1]);
+
+  const movement = {};
+  safeArray(state.sales).forEach(sale => {
+    if (!sale || !sale.date || sale.date < start || sale.date > end) return;
+    safeArray(sale.items).forEach(item => {
+      if (!item || item.isService || !item.medId) return;
+      movement[item.medId] = (movement[item.medId] || 0) + (Number(item.qty) || 0);
+    });
+  });
+
+  const inventory = safeArray(state.inventory);
+  const zeroMovement = inventory
+    .filter(inv => inv && inv.medId && !(movement[inv.medId] > 0))
+    .sort((a, b) => (Number(b.costValue) || 0) - (Number(a.costValue) || 0))
+    .slice(0, 8);
+  const highValueStock = inventory
+    .filter(inv => inv)
+    .sort((a, b) => (Number(b.costValue) || 0) - (Number(a.costValue) || 0))
+    .slice(0, 8);
+
+  return {
+    incomeTotal,
+    expenseTotal,
+    incomeCategories,
+    expenseCategories,
+    zeroMovement,
+    highValueStock,
+  };
+}
+
 function computeDashboardMetrics(state) {
   const today = todayStr();
   const todaySales = state.sales.filter(s => s.date === today);
@@ -328,6 +380,47 @@ function prefillSupplierReturnForExpiredBatch(purId, medId, batchId) {
   toast(`"${item.brand}" প্রি-ফিল করা হয়েছে — পরিমাণ/কারণ যাচাই করে "রিটার্ন/রাইট-অফ নিশ্চিত করুন" চাপুন।`, 's');
 }
 
+function renderInMemoryDashboardBreakdowns(summary) {
+  const maxExpense = Math.max(...summary.expenseCategories.map(([ , amount]) => amount), 1);
+  const maxIncome = Math.max(...summary.incomeCategories.map(([ , amount]) => amount), 1);
+  return `
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-circle-plus text-emerald-500 mr-1"></i> আজকের অন্যান্য আয়</h5>
+        <p class="text-[11px] text-slate-400 mb-3">শুধু Manual/non-POS আয় — POS বিক্রয় আলাদা গণনা</p>
+        <div class="text-xl font-extrabold font-mono text-emerald-600 mb-3">৳${fmt(summary.incomeTotal)}</div>
+        ${summary.incomeCategories.length ? summary.incomeCategories.map(([category, amount]) => `
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-xs text-slate-500 w-24 truncate">${esc(category)}</span>
+            <div class="flex-1 h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div class="h-full bg-emerald-500" style="width:${Math.round((amount / maxIncome) * 100)}%"></div></div>
+            <span class="text-xs font-mono font-bold text-slate-600 dark:text-slate-300 w-20 text-right">৳${fmtK(amount)}</span>
+          </div>`).join('') : emptyRow('আজ কোনো manual আয় নেই')}
+      </div>
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-chart-pie text-orange-500 mr-1"></i> আজকের খরচ বিভাগ</h5>
+        <p class="text-[11px] text-slate-400 mb-3">Manual expense category breakdown</p>
+        <div class="text-xl font-extrabold font-mono text-red-600 mb-3">৳${fmt(summary.expenseTotal)}</div>
+        ${summary.expenseCategories.length ? summary.expenseCategories.map(([category, amount]) => `
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-xs text-slate-500 w-24 truncate">${esc(category)}</span>
+            <div class="flex-1 h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div class="h-full bg-orange-500" style="width:${Math.round((amount / maxExpense) * 100)}%"></div></div>
+            <span class="text-xs font-mono font-bold text-slate-600 dark:text-slate-300 w-20 text-right">৳${fmtK(amount)}</span>
+          </div>`).join('') : emptyRow('আজ কোনো manual খরচ নেই')}
+      </div>
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-box-open text-brand mr-1"></i> স্টক মুভমেন্ট ও মূল্য</h5>
+        <p class="text-[11px] text-slate-400 mb-3">আজ বিক্রিত না হওয়া ও উচ্চ Cost-মূল্যের stock</p>
+        ${summary.highValueStock.length ? `
+          <div class="text-[11px] text-slate-500 mb-1">উচ্চ Cost মূল্য</div>
+          ${summary.highValueStock.slice(0, 4).map(inv => `<div class="flex justify-between gap-2 text-xs py-1"><span class="truncate">${esc(inv.brand || inv.medId || 'অজানা')}</span><span class="font-mono font-bold text-brand whitespace-nowrap">৳${fmt(inv.costValue || 0)}</span></div>`).join('')}
+          <div class="border-t border-slate-200 dark:border-slate-700 my-2"></div>
+          <div class="text-[11px] text-slate-500 mb-1">আজ কোনো বিক্রয় না থাকা</div>
+          ${summary.zeroMovement.length ? summary.zeroMovement.slice(0, 4).map(inv => `<div class="flex justify-between gap-2 text-xs py-1"><span class="truncate">${esc(inv.brand || inv.medId || 'অজানা')}</span><span class="font-mono text-slate-500 whitespace-nowrap">${Number(inv.totalStock) || 0} pcs</span></div>`).join('') : '<div class="text-xs text-slate-400 py-2">শূন্য movement item নেই</div>'}
+        ` : emptyRow('Inventory ডেটা নেই')}
+      </div>
+    </div>`;
+}
+
 function renderDashboardModule() {
   const container = document.getElementById('dashboard-content');
   if (!container) return;
@@ -335,6 +428,7 @@ function renderDashboardModule() {
   const netColor = m.netProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400';
   const cashColor = m.netCashFlow >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400';
   const suggestions = computeSmartSuggestions(APP_STATE);
+  const inMemorySummary = computeInMemoryDashboardSummary(APP_STATE, todayStr(), todayStr());
 
   container.innerHTML = `
   ${renderBackupReminderBanner()}
@@ -346,6 +440,7 @@ function renderDashboardModule() {
       ${kpiCard('আজ বাকি আদায়', '৳' + fmtK(m.dueCollectedToday), m.paymentCount + ' টি পেমেন্ট', 'fa-money-bill-transfer', 'orange')}
     </div>
 
+    ${renderInMemoryDashboardBreakdowns(inMemorySummary)}
     ${renderSmartSuggestionsCard(suggestions)}
     ${renderAiInsightCardShell()}
 

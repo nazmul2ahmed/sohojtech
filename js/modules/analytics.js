@@ -146,6 +146,56 @@ function renderAnaBody() {
   const catList = Object.entries(catMap).sort((a, b) => b[1] - a[1]);
   const maxCat = Math.max(...catList.map(c => c[1]), 1);
 
+  const safeArray = value => Array.isArray(value) ? value : [];
+  let medicineRevenue = 0, serviceRevenue = 0;
+  const purchaseSupplierMap = {}, manualIncomeMap = {}, expenseCategoryMap = {}, movementMap = {};
+
+  sales.forEach(sale => {
+    safeArray(sale.items).forEach(item => {
+      if (!item) return;
+      const gross = (Number(item.qty) || 0) * (Number(item.price) || 0);
+      const discount = gross * ((Number(item.discountPct) || 0) / 100);
+      const net = gross - discount;
+      if (item.isService || !item.medId) serviceRevenue += net;
+      else medicineRevenue += net;
+      if (!item.isService && item.medId) {
+        movementMap[item.medId] = (movementMap[item.medId] || 0) + (Number(item.qty) || 0);
+      }
+    });
+  });
+  medicineRevenue = round2(medicineRevenue);
+  serviceRevenue = round2(serviceRevenue);
+  const medicineServiceTotal = medicineRevenue + serviceRevenue;
+  const medicineShare = medicineServiceTotal > 0 ? (medicineRevenue / medicineServiceTotal) * 100 : 0;
+  const serviceShare = medicineServiceTotal > 0 ? (serviceRevenue / medicineServiceTotal) * 100 : 0;
+
+  safeArray(APP_STATE.incomes).filter(i => i && i.date >= from && i.date <= to).forEach(i => {
+    const category = String(i.category || 'অনির্দিষ্ট').trim() || 'অনির্দিষ্ট';
+    manualIncomeMap[category] = round2((manualIncomeMap[category] || 0) + (Number(i.amount) || 0));
+  });
+  safeArray(APP_STATE.expenses).filter(e => e && e.date >= from && e.date <= to).forEach(e => {
+    const category = String(e.category || 'অনির্দিষ্ট').trim() || 'অনির্দিষ্ট';
+    expenseCategoryMap[category] = round2((expenseCategoryMap[category] || 0) + (Number(e.amount) || 0));
+  });
+  safeArray(APP_STATE.purchases).filter(p => p && p.date >= from && p.date <= to).forEach(p => {
+    const supplier = String(p.supplierName || p.supplierId || 'অনির্দিষ্ট').trim() || 'অনির্দিষ্ট';
+    if (!purchaseSupplierMap[supplier]) purchaseSupplierMap[supplier] = { total: 0, count: 0 };
+    purchaseSupplierMap[supplier].total = round2(purchaseSupplierMap[supplier].total + (Number(p.totalCost) || 0));
+    purchaseSupplierMap[supplier].count += 1;
+  });
+
+  const manualIncomeList = Object.entries(manualIncomeMap).sort((a, b) => b[1] - a[1]);
+  const expenseCategoryList = Object.entries(expenseCategoryMap).sort((a, b) => b[1] - a[1]);
+  const purchaseSupplierListAll = Object.entries(purchaseSupplierMap).sort((a, b) => b[1].total - a[1].total);
+  const purchaseSupplierList = purchaseSupplierListAll.slice(0, 8);
+  const manualIncomeTotal = round2(manualIncomeList.reduce((sum, [, amount]) => sum + amount, 0));
+  const expenseCategoryTotal = round2(expenseCategoryList.reduce((sum, [, amount]) => sum + amount, 0));
+  const purchaseSupplierTotal = round2(purchaseSupplierListAll.reduce((sum, [, value]) => sum + value.total, 0));
+  const zeroMovementStock = safeArray(APP_STATE.inventory)
+    .filter(inv => inv && inv.medId && !(movementMap[inv.medId] > 0))
+    .sort((a, b) => (Number(b.costValue) || 0) - (Number(a.costValue) || 0))
+    .slice(0, 10);
+
   // দৈনিক ট্রেন্ড — from-to রেঞ্জের প্রতিটা দিন (এমনকি বিক্রয় না থাকলেও ০)
   const days = [];
   let d = new Date(from);
@@ -216,6 +266,66 @@ function renderAnaBody() {
               <span class="text-slate-700 dark:text-slate-200"><span class="text-slate-400 mr-2">${i + 1}.</span>${esc(c.name)} <span class="text-[11px] text-slate-400">(${c.count} বিল)</span></span>
               <span class="font-mono font-bold text-brand">৳${fmt(c.revenue)}</span>
             </div>`).join('') : emptyRow('কোনো গ্রাহক নেই')}
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3"><i class="fa-solid fa-code-branch text-brand mr-1"></i> ওষুধ বনাম সার্ভিস রেভিনিউ</h5>
+        ${medicineServiceTotal > 0 ? `
+          <div class="space-y-3">
+            <div>
+              <div class="flex justify-between text-xs mb-1"><span class="text-slate-500">ওষুধ/নন-সার্ভিস</span><span class="font-mono font-bold">৳${fmtK(medicineRevenue)} (${Math.round(medicineShare)}%)</span></div>
+              <div class="h-2.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div class="h-full bg-brand" style="width:${Math.round(medicineShare)}%"></div></div>
+            </div>
+            <div>
+              <div class="flex justify-between text-xs mb-1"><span class="text-slate-500">সার্ভিস/নন-মেডিসিন</span><span class="font-mono font-bold">৳${fmtK(serviceRevenue)} (${Math.round(serviceShare)}%)</span></div>
+              <div class="h-2.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div class="h-full bg-emerald-500" style="width:${Math.round(serviceShare)}%"></div></div>
+            </div>
+          </div>` : emptyRow('নির্বাচিত মেয়াদে বিক্রয় নেই')}
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+          <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2"><i class="fa-solid fa-circle-plus text-emerald-500 mr-1"></i> Manual আয়</h5>
+          <div class="text-lg font-extrabold font-mono text-emerald-600 mb-3">৳${fmtK(manualIncomeTotal)}</div>
+          ${manualIncomeList.length ? manualIncomeList.map(([category, amount]) => `
+            <div class="flex justify-between gap-2 text-xs py-1"><span class="text-slate-500 truncate">${esc(category)}</span><span class="font-mono font-bold">৳${fmtK(amount)}</span></div>`).join('') : '<div class="text-xs text-slate-400 py-2">কোনো manual আয় নেই</div>'}
+        </div>
+        <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+          <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2"><i class="fa-solid fa-minus-circle text-orange-500 mr-1"></i> Manual খরচ</h5>
+          <div class="text-lg font-extrabold font-mono text-red-600 mb-3">৳${fmtK(expenseCategoryTotal)}</div>
+          ${expenseCategoryList.length ? expenseCategoryList.map(([category, amount]) => `
+            <div class="flex justify-between gap-2 text-xs py-1"><span class="text-slate-500 truncate">${esc(category)}</span><span class="font-mono font-bold">৳${fmtK(amount)}</span></div>`).join('') : '<div class="text-xs text-slate-400 py-2">কোনো manual খরচ নেই</div>'}
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+        <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
+          <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200"><i class="fa-solid fa-truck-field text-brand mr-1"></i> সরবরাহকারী ক্রয় সারাংশ</h5>
+          <span class="text-xs font-mono font-bold">৳${fmtK(purchaseSupplierTotal)}</span>
+        </div>
+        <div class="max-h-64 overflow-y-auto">
+          ${purchaseSupplierList.length ? purchaseSupplierList.map(([supplier, value]) => `
+            <div class="px-5 py-2.5 border-b border-slate-100 dark:border-slate-700/50 flex justify-between gap-3 text-sm">
+              <span class="text-slate-700 dark:text-slate-200 truncate">${esc(supplier)} <span class="text-[11px] text-slate-400">${value.count} টি ক্রয়</span></span>
+              <span class="font-mono font-bold text-brand whitespace-nowrap">৳${fmt(value.total)}</span>
+            </div>`).join('') : emptyRow('নির্বাচিত মেয়াদে ক্রয় নেই')}
+        </div>
+      </div>
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+        <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
+          <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200"><i class="fa-solid fa-hourglass-half text-amber-500 mr-1"></i> Slow / Zero-movement স্টক</h5>
+          <span class="text-xs text-amber-600 font-semibold">${zeroMovementStock.length} টি</span>
+        </div>
+        <div class="max-h-64 overflow-y-auto">
+          ${zeroMovementStock.length ? zeroMovementStock.map(inv => `
+            <div class="px-5 py-2.5 border-b border-slate-100 dark:border-slate-700/50 flex justify-between gap-3 text-sm">
+              <span class="text-slate-700 dark:text-slate-200 truncate">${esc(inv.brand || inv.medId || 'অজানা')} <span class="text-[11px] text-slate-400">${Number(inv.totalStock) || 0} pcs</span></span>
+              <span class="font-mono font-bold text-brand whitespace-nowrap">৳${fmt(inv.costValue || 0)}</span>
+            </div>`).join('') : emptyRow('নির্বাচিত মেয়াদে movement নেই')}
         </div>
       </div>
     </div>
