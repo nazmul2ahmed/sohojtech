@@ -1236,6 +1236,57 @@ async function apiSaveSettings(data) {
 }
 
 // ────────────────────────────────────────────────────────────
+// CHAMBER VISIT CONFIG + MUTATION
+// ────────────────────────────────────────────────────────────
+async function apiGetChamberPermissions() {
+  try {
+    const ref = userCol('config').doc('chamberPermissions');
+    const doc = await cget(ref);
+    return {
+      success: true,
+      managerCanEditFee: doc.exists ? doc.data().managerCanEditFee === true : false,
+    };
+  } catch (err) {
+    return { success: false, message: humanizeError(err), managerCanEditFee: false };
+  }
+}
+
+async function apiSetChamberPermissions(managerCanEditFee) {
+  if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
+  if (APP_STATE.isStaffMember) return { success: false, message: 'শুধু মালিক এই অনুমতি বদলাতে পারবেন।' };
+  if (APP_STATE.readOnly) return { success: false, message: 'Read-only মোডে অনুমতি বদলানো যাবে না।' };
+  try {
+    await userCol('config').doc('chamberPermissions').set(
+      { managerCanEditFee: !!managerCanEditFee },
+      { merge: true }
+    );
+    return { success: true, managerCanEditFee: !!managerCanEditFee };
+  } catch (err) {
+    return { success: false, message: humanizeError(err), managerCanEditFee: false };
+  }
+}
+
+async function apiUpdateChamberVisit(visitId, fields) {
+  if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
+  try {
+    await userCol('chamber_visits').doc(visitId).update(fields);
+    return { success: true };
+  } catch (err) {
+    return { success: false, message: humanizeError(err) };
+  }
+}
+
+async function apiDeleteChamberVisit(visitId) {
+  if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
+  try {
+    await userCol('chamber_visits').doc(visitId).delete();
+    return { success: true };
+  } catch (err) {
+    return { success: false, message: humanizeError(err) };
+  }
+}
+
+// ────────────────────────────────────────────────────────────
 // ✅ [আইটেম ১৩ - Unsubscribe A] EMAIL PREFERENCES — users/{uid} রুট
 // ডকুমেন্টে সংরক্ষিত (Code.gs এই একই পাথ থেকে পড়ে/লেখে)। শুধু owner
 // নিজে নিজের প্রোফাইল বদলাতে পারবেন (Firestore rules-এ isOwnerUid গার্ড)।

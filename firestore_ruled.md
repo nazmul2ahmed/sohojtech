@@ -394,7 +394,39 @@ service cloud.firestore {
         && isNonNegNum(request.resource.data, 'fee')
         && request.resource.data.createdByUid == request.auth.uid
         && request.resource.data.createdAt is timestamp;
-      allow update: if false;
+      allow update: if hasAppAccess(uid)
+        && request.resource.data.diff(resource.data).unchangedKeys().hasAll([
+          'id', 'date', 'phone', 'name', 'age', 'createdByUid', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'id', 'date', 'phone', 'name', 'age', 'serviceDomain', 'category', 'note',
+          'followUpDate', 'fee', 'createdByUid', 'createdAt'
+        ])
+        && isStr(request.resource.data, 'serviceDomain')
+        && request.resource.data.serviceDomain in ['chamber', 'home_service']
+        && isStr(request.resource.data, 'category')
+        && request.resource.data.category in ['Ortho', 'General', 'Procedure', 'HomeCare']
+        && isStr(request.resource.data, 'note')
+        && request.resource.data.note.size() <= 1000
+        && isStr(request.resource.data, 'followUpDate')
+        && isNonNegNum(request.resource.data, 'fee')
+        && (
+          isOwnerUid(uid)
+          || (
+            isActiveStaffWithRole(uid, ['manager'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'serviceDomain', 'category', 'note', 'followUpDate',
+              'fee'
+            ])
+            && (
+              !request.resource.data.diff(resource.data).affectedKeys().hasAny(['fee'])
+              || (
+                exists(/databases/$(database)/documents/users/$(uid)/config/chamberPermissions)
+                && get(/databases/$(database)/documents/users/$(uid)/config/chamberPermissions).data.managerCanEditFee == true
+              )
+            )
+          )
+        );
       allow delete: if canWrite(uid, ['manager']);
     }
 
@@ -469,6 +501,15 @@ service cloud.firestore {
     // সক্রিয় tenant member (cashier সহ) আপডেট করবেই করবে। বাকি সব
     // config doc (settings, aiSettings ইত্যাদি) — শুধু owner লিখতে পারবে,
     // Manager/Cashier শুধু read করতে পারবে (Settings ট্যাব read-only)।
+    match /users/{uid}/config/chamberPermissions {
+      allow read: if isTenantMember(uid);
+      allow create, update: if isOwnerUid(uid)
+        && hasAppAccess(uid)
+        && request.resource.data.keys().hasOnly(['managerCanEditFee'])
+        && request.resource.data.managerCanEditFee is bool;
+      allow delete: if isOwnerUid(uid) && hasAppAccess(uid);
+    }
+
     match /users/{uid}/config/{docId} {
       // aiSecret — কোনো client (owner সহ) কখনো read করতে পারবে না।
       // শুধু Apps Script-এর service-account (rules বাইপাস করে) এটা পড়তে পারে।
@@ -486,7 +527,7 @@ service cloud.firestore {
         || (docId == 'aiAccess' && isAdmin())
         || (docId == 'aiPremiumAddon' && isAdmin())   // ✅ owner নিজেও এটা বদলাতে পারবে না
         || (docId != 'balances' && docId != 'aiSecret' && docId != 'aiSettings'
-            && docId != 'aiAccess' && docId != 'aiPremiumAddon'
+            && docId != 'aiAccess' && docId != 'aiPremiumAddon' && docId != 'chamberPermissions'
             && isOwnerUid(uid) && hasAppAccess(uid))
       ;
 

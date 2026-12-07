@@ -8,6 +8,8 @@ let chamberSelectedDate = '';
 let chamberFollowupFilter = 'all';
 let chamberRecentFilter = 'all';
 let chamberVisitData = { date: '', dayVisits: [], followups: [], recent: [] };
+let chamberEditingVisitId = null;
+let chamberManagerCanEditFee = false;
 
 const CHAMBER_CATEGORIES = ['Ortho', 'General', 'Procedure', 'HomeCare'];
 const CHAMBER_NOTE_CHIPS = {
@@ -27,9 +29,17 @@ function renderChamberModule() {
   container.innerHTML = `
     <div id="chamber-error" class="hidden bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 text-sm rounded-lg px-3 py-2 mb-3"></div>
     <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mb-4">
-      <label class="block text-xs font-semibold text-slate-500 mb-1">সামারি / ফলো-আপের তারিখ</label>
-      <input id="chamber-summary-date" type="date" value="${esc(chamberSelectedDate)}" onchange="onChamberSummaryDateChange(this.value)"
-        class="px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">সামারি / ফলো-আপের তারিখ</label>
+          <input id="chamber-summary-date" type="date" value="${esc(chamberSelectedDate)}" onchange="onChamberSummaryDateChange(this.value)"
+            class="px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+        </div>
+        <label id="chamber-manager-fee-control" class="hidden items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+          <input id="chamber-manager-fee-toggle" type="checkbox" onchange="toggleChamberManagerFeeEdit(this.checked)" class="rounded border-slate-300 text-brand"/>
+          <span>ম্যানেজার ভিজিট ফি এডিট করতে পারবেন</span>
+        </label>
+      </div>
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
@@ -47,6 +57,7 @@ function renderChamberModule() {
           <i class="fa-solid fa-notes-medical text-brand mr-1"></i> দ্রুত ভিজিট এন্ট্রি
         </h3>
         <p class="text-[11px] text-slate-400 -mt-3 mb-3">Talukdar Chikitsaloy · Chamber, Ortho, Procedure &amp; HomeCare</p>
+        <div id="chamber-edit-lock" class="hidden text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 rounded-lg px-3 py-2 mb-3"></div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="sm:col-span-2">
             <label class="block text-xs font-semibold text-slate-500 mb-1">সেবার ধরন</label>
@@ -138,6 +149,7 @@ function renderChamberModule() {
 
   renderChamberNoteChips();
   renderChamberMedicineReferences('');
+  loadChamberPermissions();
   renderChamberVisitLists();
 }
 
@@ -277,6 +289,134 @@ function renderChamberFilterPills(containerId, listType, activeDomain) {
       class="px-2 py-1 text-[10px] rounded-full border ${activeDomain === option.id ? 'bg-brand/10 border-brand text-brand' : 'border-slate-200 dark:border-slate-600 text-slate-500'}">${option.label}</button>`).join('');
 }
 
+async function loadChamberPermissions() {
+  const control = document.getElementById('chamber-manager-fee-control');
+  const toggle = document.getElementById('chamber-manager-fee-toggle');
+  if (!control || !toggle) return;
+  if (!APP_STATE.isStaffMember) {
+    control.classList.remove('hidden');
+    control.classList.add('flex');
+  } else {
+    control.classList.add('hidden');
+  }
+  const res = await apiGetChamberPermissions();
+  if (res.success) {
+    chamberManagerCanEditFee = res.managerCanEditFee === true;
+    toggle.checked = chamberManagerCanEditFee;
+  }
+}
+
+async function toggleChamberManagerFeeEdit(enabled) {
+  if (APP_STATE.isStaffMember || APP_STATE.readOnly) return;
+  const res = await apiSetChamberPermissions(enabled);
+  if (!res.success) {
+    const toggle = document.getElementById('chamber-manager-fee-toggle');
+    if (toggle) toggle.checked = chamberManagerCanEditFee;
+    showChamberError(res.message);
+    return;
+  }
+  chamberManagerCanEditFee = res.managerCanEditFee;
+  toast('ম্যানেজার ফি এডিটের অনুমতি আপডেট হয়েছে।', 's');
+}
+
+function findChamberVisit(visitId) {
+  const all = [
+    ...(chamberVisitData.dayVisits || []),
+    ...(chamberVisitData.followups || []),
+    ...(chamberVisitData.recent || []),
+  ];
+  return all.find(visit => visit.id === visitId) || null;
+}
+
+function canEditChamberVisits() {
+  return !APP_STATE.readOnly
+    && (!APP_STATE.isStaffMember || APP_STATE.staffRole === 'manager');
+}
+
+function editChamberVisit(visitId) {
+  if (!canEditChamberVisits()) return;
+  const visit = findChamberVisit(visitId);
+  if (!visit) {
+    showChamberError('ভিজিটটি সেকশনের ডেটাতে পাওয়া যায়নি। তালিকা রিফ্রেশ করে আবার চেষ্টা করুন।');
+    return;
+  }
+
+  chamberEditingVisitId = visitId;
+  document.getElementById('chamber-phone').value = visit.phone || '';
+  document.getElementById('chamber-name').value = visit.name || '';
+  document.getElementById('chamber-age').value = visit.age || 0;
+  document.getElementById('chamber-service-domain').value = chamberServiceDomain(visit);
+  document.getElementById('chamber-category').value = CHAMBER_CATEGORIES.includes(visit.category) ? visit.category : 'General';
+  document.getElementById('chamber-note').value = visit.note || '';
+  document.getElementById('chamber-followup').value = visit.followUpDate || '';
+  document.getElementById('chamber-fee').value = visit.fee || 0;
+
+  ['chamber-phone', 'chamber-name', 'chamber-age'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.readOnly = true;
+  });
+
+  const canEditFee = !APP_STATE.isStaffMember || chamberManagerCanEditFee;
+  const feeInput = document.getElementById('chamber-fee');
+  if (feeInput) feeInput.readOnly = !canEditFee;
+
+  const lock = document.getElementById('chamber-edit-lock');
+  if (lock) {
+    lock.classList.remove('hidden');
+    lock.textContent = `এডিট মোড · ভিজিট তারিখ: ${visit.date || '—'} · ফোন/নাম/বয়স লক`;
+  }
+
+  document.getElementById('chamber-save-btn').innerHTML = '<i class="fa-solid fa-floppy-disk mr-1"></i> পরিবর্তন সেভ';
+  const sendButton = document.getElementById('chamber-send-btn');
+  sendButton.textContent = 'বাতিল';
+  sendButton.className = 'btn btn-secondary btn-block';
+  sendButton.onclick = cancelChamberEdit;
+  renderChamberNoteChips();
+  document.getElementById('chamber-note').scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function cancelChamberEdit() {
+  chamberEditingVisitId = null;
+  ['chamber-phone', 'chamber-name', 'chamber-age'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.readOnly = false;
+  });
+  const feeInput = document.getElementById('chamber-fee');
+  if (feeInput) feeInput.readOnly = false;
+  document.getElementById('chamber-phone').value = '';
+  document.getElementById('chamber-name').value = '';
+  document.getElementById('chamber-age').value = '';
+  document.getElementById('chamber-service-domain').value = 'chamber';
+  document.getElementById('chamber-category').value = 'Ortho';
+  document.getElementById('chamber-note').value = '';
+  document.getElementById('chamber-followup').value = '';
+  document.getElementById('chamber-fee').value = '';
+  const lock = document.getElementById('chamber-edit-lock');
+  if (lock) {
+    lock.classList.add('hidden');
+    lock.textContent = '';
+  }
+  document.getElementById('chamber-save-btn').innerHTML = '<i class="fa-solid fa-floppy-disk mr-1"></i> ভিজিট সেভ';
+  const sendButton = document.getElementById('chamber-send-btn');
+  sendButton.innerHTML = '<i class="fa-solid fa-cash-register mr-1"></i> সেভ করে ফার্মেসিতে পাঠান';
+  sendButton.className = 'btn btn-brand-outline btn-block';
+  sendButton.onclick = function () { saveChamberVisit(true); };
+  renderChamberNoteChips();
+}
+
+async function deleteChamberVisit(visitId) {
+  if (!canEditChamberVisits()) return;
+  if (!visitId || !confirm('এই ভিজিট মুছে ফেলতে চান?')) return;
+  const res = await apiDeleteChamberVisit(visitId);
+  if (!res.success) {
+    showChamberError(res.message);
+    return;
+  }
+  if (chamberEditingVisitId === visitId) cancelChamberEdit();
+  toast('ভিজিট মুছে ফেলা হয়েছে।', 's');
+  await renderChamberVisitLists();
+}
+
 async function saveChamberVisit(sendToPos) {
   if (chamberSaving || guardReadOnly()) return;
   hideEl('chamber-error');
@@ -307,6 +447,31 @@ async function saveChamberVisit(sendToPos) {
     if (button) button.disabled = true;
   });
   try {
+    if (chamberEditingVisitId) {
+      const existing = findChamberVisit(chamberEditingVisitId);
+      if (!existing) {
+        showChamberError('এডিট করা ভিজিটটি খুঁজে পাওয়া যায়নি।');
+        return;
+      }
+      const canEditFee = !APP_STATE.isStaffMember || chamberManagerCanEditFee;
+      const fields = {
+        serviceDomain,
+        category,
+        note,
+        followUpDate,
+        fee: canEditFee ? round2(fee) : (existing.fee || 0),
+      };
+      const res = await apiUpdateChamberVisit(chamberEditingVisitId, fields);
+      if (!res.success) {
+        showChamberError(res.message);
+        return;
+      }
+      toast('ভিজিট আপডেট হয়েছে।', 's');
+      cancelChamberEdit();
+      await renderChamberVisitLists();
+      return;
+    }
+
     const visitRef = userCol('chamber_visits').doc();
     const visit = {
       id: visitRef.id,
@@ -424,6 +589,14 @@ function renderChamberVisitData() {
 function renderChamberVisitRow(visit, isFollowup) {
   const dateLabel = isFollowup ? visit.followUpDate : visit.date;
   const domainLabel = chamberServiceDomain(visit) === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার';
+  const canEditOrDelete = !APP_STATE.readOnly
+    && (!APP_STATE.isStaffMember || APP_STATE.staffRole === 'manager');
+  const visitId = esc(visit.id || '');
+  const actions = canEditOrDelete && visit.id ? `
+    <div class="flex justify-end gap-3 mt-1">
+      <button type="button" onclick="editChamberVisit('${visitId}')" class="text-brand text-[11px] font-semibold"><i class="fa-solid fa-pen mr-1"></i>এডিট</button>
+      <button type="button" onclick="deleteChamberVisit('${visitId}')" class="text-red-500 text-[11px] font-semibold"><i class="fa-solid fa-trash mr-1"></i>মুছুন</button>
+    </div>` : '';
   return `<div class="border-b border-slate-100 dark:border-slate-700/60 pb-2 last:border-0">
     <div class="flex justify-between gap-2">
       <span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(visit.name || '')}</span>
@@ -431,6 +604,7 @@ function renderChamberVisitRow(visit, isFollowup) {
     </div>
     <div class="text-[11px] text-slate-500 dark:text-slate-400">${esc(domainLabel)} · ${esc(visit.phone || '')} · ${esc(visit.category || '')}${visit.fee ? ` · ৳${fmt(visit.fee)}` : ''}</div>
     ${visit.note ? `<div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(visit.note)}</div>` : ''}
+    ${actions}
   </div>`;
 }
 
