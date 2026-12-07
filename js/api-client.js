@@ -1370,7 +1370,12 @@ async function apiSetChamberPermissions(managerCanEditFee) {
 async function apiAddChamberVisit(visit) {
   if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
   try {
-    await userCol('chamber_visits').doc(visit.id).set(visit);
+    const canManage = !APP_STATE.isStaffMember || APP_STATE.staffRole === 'doctor';
+    const payload = { ...visit };
+    if (!canManage) payload.prescriptionItems = [];
+    if (!Array.isArray(payload.prescriptionItems)) payload.prescriptionItems = [];
+    if (payload.prescriptionItems.length > 60) payload.prescriptionItems = payload.prescriptionItems.slice(0, 60);
+    await userCol('chamber_visits').doc(payload.id).set(payload);
     return { success: true };
   } catch (err) {
     return { success: false, message: humanizeError(err) };
@@ -1380,7 +1385,17 @@ async function apiAddChamberVisit(visit) {
 async function apiUpdateChamberVisit(visitId, fields) {
   if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
   try {
-    await userCol('chamber_visits').doc(visitId).update(fields);
+    const ref = userCol('chamber_visits').doc(visitId);
+    const payload = { ...fields };
+    const canManage = !APP_STATE.isStaffMember || APP_STATE.staffRole === 'doctor';
+    if (!canManage && Object.prototype.hasOwnProperty.call(payload, 'prescriptionItems')) {
+      delete payload.prescriptionItems;
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, 'prescriptionItems')) {
+      if (!Array.isArray(payload.prescriptionItems)) payload.prescriptionItems = [];
+      payload.prescriptionItems = payload.prescriptionItems.slice(0, 60);
+    }
+    await ref.update(payload);
     return { success: true };
   } catch (err) {
     return { success: false, message: humanizeError(err) };

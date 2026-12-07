@@ -22,6 +22,11 @@ function chamberServiceDomain(visit) {
   return visit.serviceDomain || (visit.category === 'HomeCare' ? 'home_service' : 'chamber');
 }
 
+function canManagePrescriptions() {
+  return !APP_STATE.readOnly
+    && (!APP_STATE.isStaffMember || APP_STATE.staffRole === 'doctor');
+}
+
 function renderChamberModule() {
   const container = document.getElementById('chamber-content');
   if (!container) return;
@@ -111,7 +116,7 @@ function renderChamberModule() {
           <div class="sm:col-span-2">
             <div class="flex items-center justify-between gap-2 mb-2">
               <label class="block text-xs font-semibold text-slate-500">প্রেসক্রিপশন আইটেম</label>
-              <button type="button" onclick="openChamberPrescriptionBuilder()" class="text-brand text-xs font-semibold"><i class="fa-solid fa-plus mr-1"></i>আইটেম যোগ</button>
+              ${canManagePrescriptions() ? '<button type="button" onclick="openChamberPrescriptionBuilder()" class="text-brand text-xs font-semibold"><i class="fa-solid fa-plus mr-1"></i>আইটেম যোগ</button>' : ''}
             </div>
             <div id="chamber-prescription-list" class="space-y-1"></div>
           </div>
@@ -242,8 +247,9 @@ let chamberPrescriptionSearchTimer = null;
 function renderChamberPrescriptionList() {
   const box = document.getElementById('chamber-prescription-list');
   if (!box) return;
+  const reusable = chamberPrescriptionReusableVisits();
   if (!chamberPrescriptionDraft.length) {
-    box.innerHTML = '<div class="text-xs text-slate-400 py-1">কোনো প্রেসক্রিপশন আইটেম যোগ হয়নি।</div>';
+    box.innerHTML = `<div class="text-xs text-slate-400 py-1">কোনো প্রেসক্রিপশন আইটেম যোগ হয়নি।${reusable.length && canManagePrescriptions() ? `<button type="button" onclick="reusePreviousChamberPrescription()" class="ml-2 text-brand text-xs font-semibold">পূর্বের প্রেসক্রিপশন পুনঃব্যবহার</button>` : ''}</div>`;
     return;
   }
   box.innerHTML = chamberPrescriptionDraft.map((item, index) => `
@@ -255,16 +261,85 @@ function renderChamberPrescriptionList() {
           ? `<span class="text-[10px] ${item.stockAvailable ? 'text-emerald-600' : 'text-red-500'}">${item.stockAvailable ? 'স্টকে আছে' : 'স্টক শূন্য'}</span>`
           : '<span class="text-[10px] text-slate-400">কাস্টম / ফ্রি-টেক্সট</span>'}
       </div>
-      <button type="button" onclick="removeChamberPrescriptionItem(${index})" class="text-red-500 text-xs"><i class="fa-solid fa-xmark"></i></button>
+      ${canManagePrescriptions() ? `<div class="flex gap-1 text-[11px] whitespace-nowrap">
+        <button type="button" onclick="moveChamberPrescriptionItem(${index},-1)" title="উপরে" ${index === 0 ? 'disabled' : ''}>▲</button>
+        <button type="button" onclick="moveChamberPrescriptionItem(${index},1)" title="নিচে" ${index === chamberPrescriptionDraft.length - 1 ? 'disabled' : ''}>▼</button>
+        <button type="button" onclick="editChamberPrescriptionItem(${index})" title="এডিট" class="text-brand">এডিট</button>
+        <button type="button" onclick="duplicateChamberPrescriptionItem(${index})" title="ডুপ্লিকেট" class="text-slate-500">ডুপ্লিকেট</button>
+        <button type="button" onclick="removeChamberPrescriptionItem(${index})" title="মুছুন" class="text-red-500">মুছুন</button>
+      </div>` : ''}
     </div>`).join('');
 }
 
 function removeChamberPrescriptionItem(index) {
+  if (!canManagePrescriptions()) return;
   chamberPrescriptionDraft.splice(index, 1);
   renderChamberPrescriptionList();
 }
 
+function moveChamberPrescriptionItem(index, delta) {
+  if (!canManagePrescriptions()) return;
+  const target = index + delta;
+  if (target < 0 || target >= chamberPrescriptionDraft.length) return;
+  const [item] = chamberPrescriptionDraft.splice(index, 1);
+  chamberPrescriptionDraft.splice(target, 0, item);
+  renderChamberPrescriptionList();
+}
+
+function duplicateChamberPrescriptionItem(index) {
+  if (!canManagePrescriptions()) return;
+  const source = chamberPrescriptionDraft[index];
+  if (!source) return;
+  const copy = { ...source, id: 'RX-' + Date.now() + '-' + Math.floor(Math.random() * 1000) };
+  chamberPrescriptionDraft.splice(index + 1, 0, copy);
+  renderChamberPrescriptionList();
+}
+
+function editChamberPrescriptionItem(index) {
+  if (!canManagePrescriptions()) return;
+  const item = chamberPrescriptionDraft[index];
+  if (!item) return;
+  const dosage = window.prompt('ডোজ', item.dosage || '');
+  if (dosage === null) return;
+  const frequency = window.prompt('ফ্রিকোয়েন্সি', item.frequency || '');
+  if (frequency === null) return;
+  const duration = window.prompt('সময়কাল', item.duration || '');
+  if (duration === null) return;
+  const instruction = window.prompt('নির্দেশনা', item.instruction || '');
+  if (instruction === null) return;
+  Object.assign(item, {
+    dosage: String(dosage).trim(),
+    frequency: String(frequency).trim(),
+    duration: String(duration).trim(),
+    instruction: String(instruction).trim(),
+  });
+  renderChamberPrescriptionList();
+}
+
+function chamberPrescriptionReusableVisits() {
+  const phone = normalizeChamberPhone(document.getElementById('chamber-phone')?.value);
+  const normalized = phone.replace(/\D/g, '');
+  return (chamberVisitData.recent || [])
+    .filter(visit => Array.isArray(visit.prescriptionItems) && visit.prescriptionItems.length)
+    .filter(visit => !normalized || normalizeChamberPhone(visit.phone).replace(/\D/g, '') === normalized)
+    .sort((a, b) => chamberVisitTime(b) - chamberVisitTime(a));
+}
+
+function reusePreviousChamberPrescription() {
+  if (!canManagePrescriptions()) return;
+  const previous = chamberPrescriptionReusableVisits()[0];
+  if (!previous) return toast('পূর্বের প্রেসক্রিপশন পাওয়া যায়নি।', 'w');
+  const reused = previous.prescriptionItems.map(item => ({
+    ...item,
+    id: 'RX-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+  }));
+  chamberPrescriptionDraft = chamberPrescriptionDraft.concat(reused).slice(0, 60);
+  renderChamberPrescriptionList();
+  toast('পূর্বের প্রেসক্রিপশন আইটেম পুনঃব্যবহার করা হয়েছে।', 's');
+}
+
 function openChamberPrescriptionBuilder() {
+  if (!canManagePrescriptions()) return;
   document.getElementById('chamber-prescription-modal')?.remove();
   const modal = document.createElement('div');
   modal.id = 'chamber-prescription-modal';
@@ -289,6 +364,16 @@ function closeChamberPrescriptionBuilder() {
   clearTimeout(chamberPrescriptionSearchTimer);
 }
 
+function quickFillChamberPrescriptionField(field, value) {
+  const ids = {
+    dose: 'chamber-p-free-dosage',
+    frequency: 'chamber-p-free-frequency',
+    duration: 'chamber-p-free-duration',
+  };
+  const el = document.getElementById(ids[field]);
+  if (el) el.value = value;
+}
+
 function setChamberPrescriptionMode(mode) {
   chamberPrescriptionBuilderMode = mode === 'freetext' ? 'freetext' : 'master';
   const masterBtn = document.getElementById('chamber-presc-master-btn');
@@ -301,6 +386,15 @@ function setChamberPrescriptionMode(mode) {
     body.innerHTML = `
       <div class="space-y-2">
         <input id="chamber-p-free-name" type="text" maxlength="300" placeholder="ওষুধ / চিকিৎসা / কাস্টম নির্দেশনা *" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700"/>
+        <div class="flex flex-wrap gap-1" aria-label="ডোজ প্রিসেট">
+          ${['1 tab','1/2 tab','5 ml','10 ml'].map(v => `<button type="button" onclick="quickFillChamberPrescriptionField('dose','${v}')" class="px-2 py-1 text-[10px] rounded-full border border-slate-200 dark:border-slate-600">${v}</button>`).join('')}
+        </div>
+        <div class="flex flex-wrap gap-1" aria-label="ফ্রিকোয়েন্সি প্রিসেট">
+          ${['OD','BD','TDS','QHS','SOS'].map(v => `<button type="button" onclick="quickFillChamberPrescriptionField('frequency','${v}')" class="px-2 py-1 text-[10px] rounded-full border border-slate-200 dark:border-slate-600">${v}</button>`).join('')}
+        </div>
+        <div class="flex flex-wrap gap-1" aria-label="সময়কাল প্রিসেট">
+          ${['3 দিন','5 দিন','7 দিন','14 দিন','1 মাস'].map(v => `<button type="button" onclick="quickFillChamberPrescriptionField('duration','${v}')" class="px-2 py-1 text-[10px] rounded-full border border-slate-200 dark:border-slate-600">${v}</button>`).join('')}
+        </div>
         <div class="grid grid-cols-2 gap-2">
           <input id="chamber-p-free-dosage" type="text" maxlength="100" placeholder="ডোজ" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700"/>
           <input id="chamber-p-free-frequency" type="text" maxlength="100" placeholder="ফ্রিকোয়েন্সি" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700"/>
@@ -373,6 +467,7 @@ function renderChamberMasterPrescriptionResults(query) {
 }
 
 function addChamberMasterPrescriptionItem(medId) {
+  if (!canManagePrescriptions()) return;
   const med = APP_STATE.medicines.find(m => m.id === medId);
   if (!med) return showChamberError('এই মাস্টার ওষুধটি খুঁজে পাওয়া যায়নি।');
   const inv = APP_STATE.inventory.find(row => row.medId === medId);
@@ -393,11 +488,13 @@ function addChamberMasterPrescriptionItem(medId) {
     instruction: document.getElementById(`chamber-p-instruction-${medId}`)?.value.trim() || '',
     stockAvailable: stock > 0,
   });
+  if (chamberPrescriptionDraft.length > 60) chamberPrescriptionDraft = chamberPrescriptionDraft.slice(0, 60);
   renderChamberPrescriptionList();
   toast('মাস্টার প্রেসক্রিপশন আইটেম যোগ হয়েছে।', 's');
 }
 
 function sendChamberPrescriptionsToPOS(visitId) {
+  if (!canManagePrescriptions()) return toast('শুধু Owner বা Doctor PRESCRIPTION POS handoff করতে পারবেন।', 'w');
   if (APP_STATE.readOnly) return toast('Read-only মোডে POS-এ ওষুধ পাঠানো যাবে না।', 'w');
   const visit = findChamberVisit(visitId);
   if (!visit) return showChamberError('ভিজিট পাওয়া যায়নি।');
@@ -448,6 +545,7 @@ function printChamberPrescription(visitId) {
 }
 
 function addChamberFreePrescriptionItem() {
+  if (!canManagePrescriptions()) return;
   const name = document.getElementById('chamber-p-free-name')?.value.trim() || '';
   if (!name) return showChamberError('কাস্টম আইটেমের নাম লিখুন।');
   chamberPrescriptionDraft.push({
@@ -465,6 +563,7 @@ function addChamberFreePrescriptionItem() {
     instruction: document.getElementById('chamber-p-free-instruction')?.value.trim() || '',
     stockAvailable: false,
   });
+  if (chamberPrescriptionDraft.length > 60) chamberPrescriptionDraft = chamberPrescriptionDraft.slice(0, 60);
   closeChamberPrescriptionBuilder();
   renderChamberPrescriptionList();
   toast('কাস্টম প্রেসক্রিপশন আইটেম যোগ হয়েছে।', 's');
@@ -853,7 +952,7 @@ function renderChamberVisitRow(visit, isFollowup) {
   const visitId = esc(visit.id || '');
   const actions = visit.id ? `
     <div class="flex justify-end gap-3 mt-1">
-      ${prescriptionCount ? `<button type="button" onclick="printChamberPrescription('${visitId}')" class="text-slate-500 text-[11px] font-semibold"><i class="fa-solid fa-print mr-1"></i>প্রেসক্রিপশন</button><button type="button" onclick="sendChamberPrescriptionsToPOS('${visitId}')" class="text-emerald-600 text-[11px] font-semibold"><i class="fa-solid fa-capsules mr-1"></i>স্টক ওষুধ POS</button>` : ''}
+      ${prescriptionCount ? `<button type="button" onclick="printChamberPrescription('${visitId}')" class="text-slate-500 text-[11px] font-semibold"><i class="fa-solid fa-print mr-1"></i>প্রেসক্রিপশন</button>${canManagePrescriptions() ? `<button type="button" onclick="sendChamberPrescriptionsToPOS('${visitId}')" class="text-emerald-600 text-[11px] font-semibold"><i class="fa-solid fa-capsules mr-1"></i>স্টক ওষুধ POS</button>` : ''}` : ''}
       ${canEdit ? `<button type="button" onclick="editChamberVisit('${visitId}')" class="text-brand text-[11px] font-semibold"><i class="fa-solid fa-pen mr-1"></i>এডিট</button>` : ''}
       ${canDelete ? `<button type="button" onclick="deleteChamberVisit('${visitId}')" class="text-red-500 text-[11px] font-semibold"><i class="fa-solid fa-trash mr-1"></i>মুছুন</button>` : ''}
     </div>` : '';

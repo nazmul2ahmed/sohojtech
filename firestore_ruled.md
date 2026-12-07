@@ -393,6 +393,17 @@ service cloud.firestore {
         && isStr(request.resource.data, 'followUpDate')
         && isNonNegNum(request.resource.data, 'fee')
         && isList(request.resource.data, 'prescriptionItems')
+        && (!('prescriptionItems' in request.resource.data)
+          || request.resource.data.prescriptionItems.size() <= 60)
+        && (
+          !('prescriptionItems' in request.resource.data)
+          || request.resource.data.prescriptionItems.size() == 0
+          || isOwnerUid(uid)
+          || (
+            isActiveStaffWithRole(uid, ['doctor'])
+            && hasAppAccess(uid)
+          )
+        )
         && request.resource.data.createdByUid == request.auth.uid
         && request.resource.data.createdAt is timestamp;
       allow update: if hasAppAccess(uid)
@@ -412,6 +423,7 @@ service cloud.firestore {
         && isStr(request.resource.data, 'followUpDate')
         && isNonNegNum(request.resource.data, 'fee')
         && isList(request.resource.data, 'prescriptionItems')
+        && request.resource.data.prescriptionItems.size() <= 60
         && (
           isOwnerUid(uid)
           || (
@@ -425,7 +437,7 @@ service cloud.firestore {
             isActiveStaffWithRole(uid, ['manager'])
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'serviceDomain', 'category', 'note', 'followUpDate',
-              'fee', 'prescriptionItems'
+              'fee'
             ])
             && (
               !request.resource.data.diff(resource.data).affectedKeys().hasAny(['fee'])
