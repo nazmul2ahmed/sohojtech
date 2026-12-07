@@ -109,7 +109,17 @@ function addDaysStr(dateStr, delta) {
   return d.toISOString().split('T')[0];
 }
 
-function buildAnalyticsStockHealth(inventory, sales, from, to) {
+function parseAnalyticsDateOnly(dateStr) {
+  if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const timestamp = Date.UTC(year, month - 1, day);
+  const parsed = new Date(timestamp);
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
+    ? { timestamp, year, month, day }
+    : null;
+}
+
+function buildAnalyticsStockHealth(inventory, sales, from, to, purchases = [], medicines = []) {
   const safeArray = value => Array.isArray(value) ? value : [];
   const fromTime = Date.parse(`${from}T00:00:00Z`);
   const toTime = Date.parse(`${to}T00:00:00Z`);
@@ -117,6 +127,8 @@ function buildAnalyticsStockHealth(inventory, sales, from, to) {
     ? Math.max(1, Math.floor((toTime - fromTime) / 86400000) + 1)
     : 1;
   const salesByMedicine = new Map();
+  const purchasesByMedicine = new Map();
+  const todayDate = parseAnalyticsDateOnly(todayStr());
 
   safeArray(sales).forEach(sale => {
     if (!sale || !sale.date) return;
@@ -133,19 +145,55 @@ function buildAnalyticsStockHealth(inventory, sales, from, to) {
     });
   });
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  safeArray(purchases).forEach((purchase, purchaseIndex) => {
+    if (!purchase || !parseAnalyticsDateOnly(purchase.date)) return;
+    const purchaseKey = purchase.purchaseId || `${purchase.date}:${purchaseIndex}`;
+    safeArray(purchase.items).forEach(item => {
+      if (!item || !item.medId || !(Number(item.qty) > 0)) return;
+      if (!purchasesByMedicine.has(item.medId)) purchasesByMedicine.set(item.medId, new Map());
+      purchasesByMedicine.get(item.medId).set(purchaseKey, purchase.date);
+    });
+  });
+
+  const purchaseHistoryLimited = !APP_STATE.olderHistoryLoaded;
+  const localToday = new Date();
+  localToday.setHours(0, 0, 0, 0);
   return safeArray(inventory).filter(inv => inv && inv.medId && Number(inv.totalStock) > 0).map(inv => {
     const summary = salesByMedicine.get(inv.medId) || { soldQty: 0, lastSoldDate: '' };
     const stock = Number(inv.totalStock) || 0;
     const soldQty = summary.soldQty;
     const velocity = soldQty / windowDays;
+    const lastSold = parseAnalyticsDateOnly(summary.lastSoldDate);
+    const daysSinceLastSold = lastSold && todayDate
+      ? Math.max(0, Math.floor((todayDate.timestamp - lastSold.timestamp) / 86400000))
+      : null;
+    const monthsSinceLastSold = lastSold && todayDate
+      ? Math.max(0, (todayDate.year - lastSold.year) * 12 + todayDate.month - lastSold.month - (todayDate.day < lastSold.day ? 1 : 0))
+      : null;
     const expiryDate = inv.nearestExpiry ? parseExpiryDate(inv.nearestExpiry) : null;
     let daysLeft = null;
     if (expiryDate && !isNaN(expiryDate.getTime())) {
       expiryDate.setHours(0, 0, 0, 0);
-      daysLeft = Math.ceil((expiryDate - today) / 86400000);
+      daysLeft = Math.ceil((expiryDate - localToday) / 86400000);
     }
+    const purchaseDates = [...new Set((purchasesByMedicine.get(inv.medId) || new Map()).values())]
+      .map(parseAnalyticsDateOnly)
+      .filter(Boolean)
+      .map(date => date.timestamp)
+      .sort((a, b) => a - b);
+    const purchaseIntervals = purchaseDates.slice(1).map((date, index) => (date - purchaseDates[index]) / 86400000);
+    const med = safeArray(medicines).find(entry => entry && entry.id === inv.medId);
+    const configuredReorderLevel = med?.reorderLevel === null || med?.reorderLevel === undefined || med?.reorderLevel === ''
+      ? NaN
+      : Number(med.reorderLevel);
+    const fallbackReorderLevel = APP_STATE.lowStockLevel === null || APP_STATE.lowStockLevel === undefined
+      ? NaN
+      : Number(APP_STATE.lowStockLevel);
+    const reorderLevel = Number.isFinite(configuredReorderLevel) && configuredReorderLevel >= 0
+      ? configuredReorderLevel
+      : Number.isFinite(fallbackReorderLevel) && fallbackReorderLevel >= 0 ? fallbackReorderLevel : 10;
+    const reorderTargetStock = Math.max(reorderLevel, Math.ceil(velocity * 33));
+    const suggestedReorderQty = velocity > 0 ? Math.max(0, reorderTargetStock - stock) : null;
 
     return {
       ...inv,
@@ -153,6 +201,18 @@ function buildAnalyticsStockHealth(inventory, sales, from, to) {
       soldQty,
       velocity,
       lastSoldDate: summary.lastSoldDate || 'কখনো বিক্রি হয়নি',
+      neverSold: !summary.lastSoldDate,
+      daysSinceLastSold,
+      weeksSinceLastSold: daysSinceLastSold === null ? null : Math.floor(daysSinceLastSold / 7),
+      monthsSinceLastSold,
+      purchaseCount: (purchasesByMedicine.get(inv.medId) || new Map()).size,
+      averagePurchaseIntervalDays: purchaseIntervals.length
+        ? purchaseIntervals.reduce((sum, days) => sum + days, 0) / purchaseIntervals.length
+        : null,
+      purchaseHistoryLimited,
+      reorderLevel,
+      reorderTargetStock,
+      suggestedReorderQty,
       daysLeft,
       isDead: soldQty === 0,
       isSlow: soldQty > 0 && velocity < stock / windowDays,
@@ -167,6 +227,16 @@ function setAnalyticsStockFilter(filter) {
     return;
   }
   APP_STATE.analyticsStockFilter = filter;
+  renderAnaBody();
+}
+
+function setAnalyticsStockAgeFilter(ageFilter) {
+  const allowed = ['all', 'never', '30', '60', '90', 'custom'];
+  if (!allowed.includes(ageFilter)) {
+    toast('বিক্রির বয়সের ফিল্টারটি সঠিক নয়।', 'w');
+    return;
+  }
+  APP_STATE.analyticsStockAgeFilter = ageFilter;
   renderAnaBody();
 }
 
@@ -288,12 +358,15 @@ function renderAnaBody() {
   const manualIncomeTotal = round2(manualIncomeList.reduce((sum, [, amount]) => sum + amount, 0));
   const expenseCategoryTotal = round2(expenseCategoryList.reduce((sum, [, amount]) => sum + amount, 0));
   const purchaseSupplierTotal = round2(purchaseSupplierListAll.reduce((sum, [, value]) => sum + value.total, 0));
-  const stockHealth = buildAnalyticsStockHealth(APP_STATE.inventory, APP_STATE.sales, from, to);
+  const stockHealth = buildAnalyticsStockHealth(
+    APP_STATE.inventory, APP_STATE.sales, from, to, APP_STATE.purchases, APP_STATE.medicines
+  );
   const deadStock = stockHealth.filter(inv => inv.isDead);
   const slowMovingStock = stockHealth.filter(inv => inv.isSlow);
   const expiryRiskStock = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft <= 60);
   const blockedCost = items => items.reduce((sum, inv) => sum + (Number(inv.costValue) || 0), 0);
   const stockFilter = APP_STATE.analyticsStockFilter || 'all';
+  const stockAgeFilter = APP_STATE.analyticsStockAgeFilter || 'all';
   const stockSort = APP_STATE.analyticsStockSort || 'cost';
   const stockActions = APP_STATE.analyticsStockActions || Object.create(null);
   const filterOptions = [
@@ -304,9 +377,18 @@ function renderAnaBody() {
   ];
   const actionOptions = ['ডিসকাউন্ট/প্রমোশন', 'রিটার্ন/রিপ্লেস', 'পর্যবেক্ষণ'];
   const filteredStock = stockHealth.filter(inv => {
-    if (stockFilter === 'dead') return inv.isDead;
-    if (stockFilter === 'slow') return inv.isSlow;
-    if (stockFilter === 'expiry') return inv.daysLeft !== null && inv.daysLeft <= 60;
+    const matchesStockFilter = stockFilter === 'dead' ? inv.isDead
+      : stockFilter === 'slow' ? inv.isSlow
+        : stockFilter === 'expiry' ? inv.daysLeft !== null && inv.daysLeft <= 60
+          : true;
+    if (!matchesStockFilter) return false;
+    if (stockAgeFilter === 'never') return inv.neverSold;
+    if (stockAgeFilter === 'custom') {
+      return !inv.neverSold && inv.lastSoldDate >= from && inv.lastSoldDate <= to;
+    }
+    if (['30', '60', '90'].includes(stockAgeFilter)) {
+      return inv.daysSinceLastSold !== null && inv.daysSinceLastSold >= Number(stockAgeFilter);
+    }
     return true;
   }).slice().sort((a, b) => {
     if (stockSort === 'lastSold') {
@@ -483,17 +565,31 @@ function renderAnaBody() {
           </select>
         </label>
       </div>
+      <div class="flex flex-wrap items-center gap-2 mb-3">
+        <label for="analytics-stock-age-filter" class="text-xs text-slate-500">শেষ বিক্রির বয়স</label>
+        <select id="analytics-stock-age-filter" onchange="setAnalyticsStockAgeFilter(this.value)"
+          class="px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+          <option value="all" ${stockAgeFilter === 'all' ? 'selected' : ''}>সব</option>
+          <option value="never" ${stockAgeFilter === 'never' ? 'selected' : ''}>কখনো বিক্রি হয়নি</option>
+          <option value="30" ${stockAgeFilter === '30' ? 'selected' : ''}>৩০+ দিন / ~১+ মাস</option>
+          <option value="60" ${stockAgeFilter === '60' ? 'selected' : ''}>৬০+ দিন / ~২+ মাস</option>
+          <option value="90" ${stockAgeFilter === '90' ? 'selected' : ''}>৯০+ দিন / ~৩+ মাস</option>
+          <option value="custom" ${stockAgeFilter === 'custom' ? 'selected' : ''}>কাস্টম: সর্বশেষ বিক্রি তারিখ রেঞ্জে</option>
+        </select>
+        ${stockAgeFilter === 'custom' ? `<span class="text-[11px] text-slate-400">${esc(from)} — ${esc(to)}</span>` : ''}
+      </div>
 
       <div class="max-h-[34rem] overflow-auto border border-slate-100 dark:border-slate-700 rounded-lg">
-        <table class="w-full min-w-[980px] text-xs">
+        <table class="w-full min-w-[1160px] text-xs">
           <thead class="sticky top-0 bg-slate-50 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
             <tr>
               <th class="text-left px-3 py-2">ওষুধ</th>
               <th class="text-right px-3 py-2">স্টক</th>
               <th class="text-right px-3 py-2">Cost Value</th>
               <th class="text-right px-3 py-2">বিক্রি / units/day</th>
-              <th class="text-left px-3 py-2">সর্বশেষ বিক্রি</th>
+              <th class="text-left px-3 py-2">সর্বশেষ বিক্রি / বয়স</th>
               <th class="text-left px-3 py-2">Expiry</th>
+              <th class="text-left px-3 py-2">রি-অর্ডার গাইড</th>
               <th class="text-left px-3 py-2">অ্যাকশন</th>
             </tr>
           </thead>
@@ -501,6 +597,14 @@ function renderAnaBody() {
             ${filteredStock.length ? filteredStock.map(inv => {
               const suggestedAction = inv.isDead ? 'ডিসকাউন্ট/প্রমোশন' : inv.daysLeft !== null && inv.daysLeft <= 60 ? 'রিটার্ন/রিপ্লেস' : 'পর্যবেক্ষণ';
               const action = stockActions[inv.medId] || suggestedAction;
+              const elapsedLabel = inv.neverSold ? 'কখনো বিক্রি হয়নি' :
+                `${inv.daysSinceLastSold} দিন · ${inv.weeksSinceLastSold} সপ্তাহ · ${inv.monthsSinceLastSold} মাস`;
+              const purchaseCadence = inv.averagePurchaseIntervalDays === null
+                ? (inv.purchaseCount ? `${inv.purchaseCount}টি ক্রয় · cadence অপর্যাপ্ত` : 'লোড করা ক্রয় নেই')
+                : `${fmt(round2(inv.averagePurchaseIntervalDays))} দিন অন্তর · ${inv.purchaseCount}টি ক্রয়`;
+              const reorderLabel = inv.suggestedReorderQty === null
+                ? 'বিক্রি নেই · পর্যালোচনা করুন'
+                : inv.suggestedReorderQty > 0 ? `${inv.suggestedReorderQty} pcs প্রস্তাব` : 'এখনই প্রয়োজন নেই';
               const expiryLabel = inv.daysLeft === null
                 ? (inv.nearestExpiry ? inv.nearestExpiry : 'মেয়াদ নেই')
                 : inv.daysLeft < 0 ? `মেয়াদোত্তীর্ণ ${Math.abs(inv.daysLeft)} দিন` : `${inv.nearestExpiry} · ${inv.daysLeft} দিন`;
@@ -516,8 +620,15 @@ function renderAnaBody() {
                 <td class="px-3 py-2 text-right font-mono">${fmt(inv.stock)} pcs</td>
                 <td class="px-3 py-2 text-right font-mono font-semibold">৳${fmt(inv.costValue || 0)}</td>
                 <td class="px-3 py-2 text-right font-mono">${fmt(inv.soldQty)} / ${fmt(inv.velocity)}</td>
-                <td class="px-3 py-2 text-slate-600 dark:text-slate-300">${esc(inv.lastSoldDate)}</td>
+                <td class="px-3 py-2 text-slate-600 dark:text-slate-300">
+                  <div>${esc(inv.lastSoldDate)}</div>
+                  <div class="text-[10px] text-slate-400">${esc(elapsedLabel)}</div>
+                </td>
                 <td class="px-3 py-2"><span class="inline-flex rounded-full px-2 py-1 ${expiryClass}">${esc(expiryLabel)}</span></td>
+                <td class="px-3 py-2">
+                  <div class="font-semibold text-slate-700 dark:text-slate-200">${esc(reorderLabel)}</div>
+                  <div class="text-[10px] text-slate-400">${esc(purchaseCadence)}${inv.purchaseHistoryLimited ? ' · সীমিত ইতিহাস' : ''}</div>
+                </td>
                 <td class="px-3 py-2">
                   <select data-stock-action-med="${esc(inv.medId)}" onchange="setAnalyticsStockAction(this.dataset.stockActionMed, this.value)"
                     class="max-w-40 px-2 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
@@ -525,11 +636,11 @@ function renderAnaBody() {
                   </select>
                 </td>
               </tr>`;
-            }).join('') : `<tr><td colspan="7" class="px-3 py-8 text-center text-slate-400">${emptyRow('এই ফিল্টারে কোনো stocked item নেই')}</td></tr>`}
+            }).join('') : `<tr><td colspan="8" class="px-3 py-8 text-center text-slate-400">${emptyRow('এই ফিল্টারে কোনো stocked item নেই')}</td></tr>`}
           </tbody>
         </table>
       </div>
-      <p class="text-[10px] text-slate-400 mt-2">অ্যাকশন নির্বাচন শুধু এই সেশনের UI state-এ রাখা হয়; POS, FEFO স্টক বা Firestore-এ কোনো পরিবর্তন হয় না।</p>
+      <p class="text-[10px] text-slate-400 mt-2">রি-অর্ডার প্রস্তাব = ৩৩ দিনের (৩০ দিন + ৩ দিনের buffer) বিক্রয়-চাহিদা বা reorder level—যেটি বেশি—থেকে বর্তমান stock বাদ; বিক্রয় শূন্য হলে পর্যালোচনা ছাড়া পরিমাণ প্রস্তাব করা হয় না। ক্রয়-interval কেবল লোড করা purchase history-র ক্রয়-তারিখ থেকে। অ্যাকশন নির্বাচন শুধু এই সেশনের UI state-এ রাখা হয়; POS, FEFO স্টক বা Firestore-এ কোনো পরিবর্তন হয় না।</p>
     </section>
   `;
 }
