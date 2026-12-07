@@ -1367,6 +1367,16 @@ async function apiSetChamberPermissions(managerCanEditFee) {
   }
 }
 
+async function apiAddChamberVisit(visit) {
+  if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
+  try {
+    await userCol('chamber_visits').doc(visit.id).set(visit);
+    return { success: true };
+  } catch (err) {
+    return { success: false, message: humanizeError(err) };
+  }
+}
+
 async function apiUpdateChamberVisit(visitId, fields) {
   if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
   try {
@@ -1856,6 +1866,9 @@ async function apiUpdateBatch(medId, batchId, fields) {
 // ────────────────────────────────────────────────────────────
 async function apiInviteStaff(email, role) {
   if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
+  if (!['manager', 'cashier', 'doctor'].includes(role)) {
+    return { success: false, message: 'স্টাফ role সঠিক নয়।' };
+  }
   try {
     const ownerUid = APP_STATE.currentUser.uid;
     // ✅ ফিক্স: lowercase normalize — accept-ফ্লো-তে rules সবসময়
@@ -1908,6 +1921,9 @@ async function apiCancelInvite(email) {
 
 async function apiUpdateStaffRole(staffUid, newRole) {
   if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
+  if (!['manager', 'cashier', 'doctor'].includes(newRole)) {
+    return { success: false, message: 'স্টাফ role সঠিক নয়।' };
+  }
   try {
     await fbDb.collection('users').doc(APP_STATE.currentUser.uid).collection('staff').doc(staffUid).update({ role: newRole });
     return { success: true, message: 'Role পরিবর্তন করা হয়েছে।' };

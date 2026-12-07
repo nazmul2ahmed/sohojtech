@@ -44,7 +44,7 @@ service cloud.firestore {
     // hasAppAccess() ইচ্ছাকৃতভাবে এখানে নেই — revoked/expired হলেও read-only
     // মোডে দেখতে পারার existing নীতি owner ও staff দুজনের জন্যই সমান প্রযোজ্য।
     function isTenantMember(ownerUid) {
-      return isOwnerUid(ownerUid) || isActiveStaffWithRole(ownerUid, ['manager', 'cashier']);
+      return isOwnerUid(ownerUid) || isActiveStaffWithRole(ownerUid, ['manager', 'cashier', 'doctor']);
     }
 
     // write-access — owner অথবা নির্দিষ্ট role-এর সক্রিয় স্টাফ, এবং tenant-এর
@@ -133,7 +133,7 @@ service cloud.firestore {
       // এই read permission-denied হয়ে "মালিকের প্রোফাইল শোনার সময় সমস্যা"
       // এরর দিত। isActiveStaffWithRole() ব্যবহার করায় owner disable করলে
       // (status:'disabled') এই read-access স্বয়ংক্রিয়ভাবে বন্ধ হয়ে যাবে।
-      allow read: if isOwnerUid(uid) || isAdmin() || isActiveStaffWithRole(uid, ['manager', 'cashier']);
+      allow read: if isOwnerUid(uid) || isAdmin() || isActiveStaffWithRole(uid, ['manager', 'cashier', 'doctor']);
 
       allow create: if isOwnerUid(uid) && (
         ( // সাধারণ owner self-registration — অপরিবর্তিত (বিদ্যমান আচরণ)
@@ -150,7 +150,7 @@ service cloud.firestore {
           && request.resource.data.email == request.auth.token.email
           && isRequired(request.resource.data, 'memberOfOwnerUid')
           && isRequired(request.resource.data, 'memberRole')
-          && request.resource.data.memberRole in ['manager', 'cashier']
+          && request.resource.data.memberRole in ['manager', 'cashier', 'doctor']
           && request.resource.data.status == 'staff'
           && exists(/databases/$(database)/documents/staffInviteLookup/$(request.auth.token.email.lower()))
           && request.resource.data.memberOfOwnerUid == get(/databases/$(database)/documents/staffInviteLookup/$(request.auth.token.email.lower())).data.ownerUid
@@ -176,7 +176,7 @@ service cloud.firestore {
 
       // owner নিজে staff যোগ/role-পরিবর্তন/disable করছেন
       allow create, update: if isOwnerUid(uid) && hasAppAccess(uid)
-        && isRequired(request.resource.data, 'role') && request.resource.data.role in ['manager', 'cashier']
+        && isRequired(request.resource.data, 'role') && request.resource.data.role in ['manager', 'cashier', 'doctor']
         && isRequired(request.resource.data, 'status') && request.resource.data.status in ['active', 'disabled'];
 
       // ✅ staffInviteLookup-ভিত্তিক — collectionGroup বাদ। ইনভাইটেড ইউজার
@@ -203,7 +203,7 @@ service cloud.firestore {
 
       allow create, update: if isOwnerUid(uid) && hasAppAccess(uid)
         && isRequired(request.resource.data, 'email') && request.resource.data.email == email
-        && isRequired(request.resource.data, 'role') && request.resource.data.role in ['manager', 'cashier']
+        && isRequired(request.resource.data, 'role') && request.resource.data.role in ['manager', 'cashier', 'doctor']
         && isRequired(request.resource.data, 'status') && request.resource.data.status == 'pending';
 
       // owner বাতিল করতে পারবেন, অথবা invited ইউজার নিজে accept করার সময়
@@ -220,13 +220,13 @@ service cloud.firestore {
       allow get: if isSignedIn() && request.auth.token.email.lower() == emailLower;
       allow create: if isSignedIn() && hasAppAccess(request.auth.uid)
         && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.role in ['manager', 'cashier'];
+        && request.resource.data.role in ['manager', 'cashier', 'doctor'];
       // ✅ শুধু একই owner resend/overwrite করতে পারবে — অন্য owner অন্যজনের
       // পেন্ডিং ইনভাইট hijack করতে পারবে না
       allow update: if isSignedIn() && hasAppAccess(request.auth.uid)
         && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.role in ['manager', 'cashier'];
+        && request.resource.data.role in ['manager', 'cashier', 'doctor'];
       allow delete: if isSignedIn() && (
         resource.data.ownerUid == request.auth.uid
         || request.auth.token.email.lower() == emailLower
@@ -367,10 +367,10 @@ service cloud.firestore {
 
     match /users/{uid}/chamber_visits/{visitId} {
       allow read: if isTenantMember(uid);
-      allow create: if canWrite(uid, ['manager', 'cashier'])
+      allow create: if canWrite(uid, ['manager', 'cashier', 'doctor'])
         && request.resource.data.keys().hasOnly([
           'id', 'date', 'phone', 'name', 'age', 'serviceDomain', 'category', 'note',
-          'followUpDate', 'fee', 'createdByUid', 'createdAt'
+          'followUpDate', 'fee', 'prescriptionItems', 'createdByUid', 'createdAt'
         ])
         && request.resource.data.keys().hasAll([
           'id', 'date', 'phone', 'name', 'age', 'category', 'note',
@@ -392,6 +392,7 @@ service cloud.firestore {
         && request.resource.data.note.size() <= 1000
         && isStr(request.resource.data, 'followUpDate')
         && isNonNegNum(request.resource.data, 'fee')
+        && isList(request.resource.data, 'prescriptionItems')
         && request.resource.data.createdByUid == request.auth.uid
         && request.resource.data.createdAt is timestamp;
       allow update: if hasAppAccess(uid)
@@ -400,7 +401,7 @@ service cloud.firestore {
         ])
         && request.resource.data.keys().hasOnly([
           'id', 'date', 'phone', 'name', 'age', 'serviceDomain', 'category', 'note',
-          'followUpDate', 'fee', 'createdByUid', 'createdAt'
+          'followUpDate', 'fee', 'prescriptionItems', 'createdByUid', 'createdAt'
         ])
         && isStr(request.resource.data, 'serviceDomain')
         && request.resource.data.serviceDomain in ['chamber', 'home_service']
@@ -410,13 +411,21 @@ service cloud.firestore {
         && request.resource.data.note.size() <= 1000
         && isStr(request.resource.data, 'followUpDate')
         && isNonNegNum(request.resource.data, 'fee')
+        && isList(request.resource.data, 'prescriptionItems')
         && (
           isOwnerUid(uid)
+          || (
+            isActiveStaffWithRole(uid, ['doctor'])
+            && hasAppAccess(uid)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'serviceDomain', 'category', 'note', 'followUpDate', 'prescriptionItems'
+            ])
+          )
           || (
             isActiveStaffWithRole(uid, ['manager'])
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'serviceDomain', 'category', 'note', 'followUpDate',
-              'fee'
+              'fee', 'prescriptionItems'
             ])
             && (
               !request.resource.data.diff(resource.data).affectedKeys().hasAny(['fee'])

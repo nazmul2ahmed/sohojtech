@@ -13,7 +13,7 @@
 let staffListUnsub = null;
 let staffInvitesUnsub = null;
 
-const STAFF_ROLE_LABELS = { manager: 'ম্যানেজার', cashier: 'ক্যাশিয়ার' };
+const STAFF_ROLE_LABELS = { manager: 'ম্যানেজার', cashier: 'ক্যাশিয়ার', doctor: 'ডাক্তার' };
 
 function renderStaffModule() {
   const c = document.getElementById('staff-content');
@@ -45,6 +45,7 @@ function renderStaffModule() {
           <select id="staff-invite-role" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
             <option value="manager">ম্যানেজার — স্টাফ-ম্যানেজমেন্ট/রিসেট ছাড়া প্রায় সবকিছু</option>
             <option value="cashier">ক্যাশিয়ার — শুধু বিক্রয়/ক্রয়/রিটার্ন</option>
+            <option value="doctor">ডাক্তার — চেম্বার/প্রেসক্রিপশন ও ক্লিনিক্যাল ভিজিট</option>
           </select>
         </div>
       </div>
@@ -136,6 +137,7 @@ function renderStaffRosterList() {
         <select onchange="changeStaffRole('${esc(s.id)}', this.value)" class="text-xs border border-slate-300 dark:border-slate-600 rounded px-2 py-1 bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
           <option value="manager" ${s.role === 'manager' ? 'selected' : ''}>ম্যানেজার</option>
           <option value="cashier" ${s.role === 'cashier' ? 'selected' : ''}>ক্যাশিয়ার</option>
+          <option value="doctor" ${s.role === 'doctor' ? 'selected' : ''}>ডাক্তার</option>
         </select>
         ${s.status === 'active'
           ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">সক্রিয়</span>

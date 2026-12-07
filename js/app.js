@@ -199,15 +199,14 @@ function renderShell() {
     APP_STATE.currentTab = 'dashboard';
   }
 
-  // ✅ নতুন — staff dashboard/analytics-এ ঢুকলে POS-এ redirect
-  // উপরের guard-গুলো dashboard-এ পাঠালেও এই guard সেটাও ধরে POS-এ পাঠাবে।
+  // ✅ Doctor সরাসরি Chamber; অন্য staff dashboard/analytics-এ গেলে POS-এ যায়।
   if (
     (APP_STATE.currentTab === 'dashboard' ||
      APP_STATE.currentTab === 'analytics' ||
      APP_STATE.currentTab === 'accounts') &&
     APP_STATE.isStaffMember
   ) {
-    APP_STATE.currentTab = 'pos';
+    APP_STATE.currentTab = APP_STATE.staffRole === 'doctor' ? 'chamber' : 'pos';
   }
 
   goTab(APP_STATE.currentTab);

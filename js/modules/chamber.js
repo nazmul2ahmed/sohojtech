@@ -10,6 +10,7 @@ let chamberRecentFilter = 'all';
 let chamberVisitData = { date: '', dayVisits: [], followups: [], recent: [] };
 let chamberEditingVisitId = null;
 let chamberManagerCanEditFee = false;
+let chamberPrescriptionDraft = [];
 
 const CHAMBER_CATEGORIES = ['Ortho', 'General', 'Procedure', 'HomeCare'];
 const CHAMBER_NOTE_CHIPS = {
@@ -107,6 +108,13 @@ function renderChamberModule() {
               class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
             <div id="chamber-medicine-results" class="mt-2 space-y-1"></div>
           </div>
+          <div class="sm:col-span-2">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <label class="block text-xs font-semibold text-slate-500">প্রেসক্রিপশন আইটেম</label>
+              <button type="button" onclick="openChamberPrescriptionBuilder()" class="text-brand text-xs font-semibold"><i class="fa-solid fa-plus mr-1"></i>আইটেম যোগ</button>
+            </div>
+            <div id="chamber-prescription-list" class="space-y-1"></div>
+          </div>
           <div>
             <label class="block text-xs font-semibold text-slate-500 mb-1">ফলো-আপ তারিখ</label>
             <input id="chamber-followup" type="date"
@@ -149,6 +157,7 @@ function renderChamberModule() {
 
   renderChamberNoteChips();
   renderChamberMedicineReferences('');
+  renderChamberPrescriptionList();
   loadChamberPermissions();
   renderChamberVisitLists();
 }
@@ -225,6 +234,240 @@ function onChamberServiceDomainChange(domain) {
   if (category && domain === 'home_service') category.value = 'HomeCare';
   else if (category && category.value === 'HomeCare') category.value = 'General';
   renderChamberNoteChips();
+}
+
+let chamberPrescriptionBuilderMode = 'master';
+let chamberPrescriptionSearchTimer = null;
+
+function renderChamberPrescriptionList() {
+  const box = document.getElementById('chamber-prescription-list');
+  if (!box) return;
+  if (!chamberPrescriptionDraft.length) {
+    box.innerHTML = '<div class="text-xs text-slate-400 py-1">কোনো প্রেসক্রিপশন আইটেম যোগ হয়নি।</div>';
+    return;
+  }
+  box.innerHTML = chamberPrescriptionDraft.map((item, index) => `
+    <div class="flex items-start justify-between gap-2 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2">
+      <div class="min-w-0">
+        <div class="text-xs font-semibold text-slate-700 dark:text-slate-200">${esc(item.name)}</div>
+        <div class="text-[11px] text-slate-400">${esc([item.dosage, item.frequency, item.duration].filter(Boolean).join(' · '))}${item.instruction ? ` · ${esc(item.instruction)}` : ''}</div>
+        ${item.source === 'master'
+          ? `<span class="text-[10px] ${item.stockAvailable ? 'text-emerald-600' : 'text-red-500'}">${item.stockAvailable ? 'স্টকে আছে' : 'স্টক শূন্য'}</span>`
+          : '<span class="text-[10px] text-slate-400">কাস্টম / ফ্রি-টেক্সট</span>'}
+      </div>
+      <button type="button" onclick="removeChamberPrescriptionItem(${index})" class="text-red-500 text-xs"><i class="fa-solid fa-xmark"></i></button>
+    </div>`).join('');
+}
+
+function removeChamberPrescriptionItem(index) {
+  chamberPrescriptionDraft.splice(index, 1);
+  renderChamberPrescriptionList();
+}
+
+function openChamberPrescriptionBuilder() {
+  document.getElementById('chamber-prescription-modal')?.remove();
+  const modal = document.createElement('div');
+  modal.id = 'chamber-prescription-modal';
+  modal.className = 'fixed inset-0 z-[9995] bg-black/50 flex items-center justify-center p-4';
+  modal.innerHTML = `
+    <div class="bg-white dark:bg-slate-800 rounded-xl p-5 max-w-lg w-full max-h-[90vh] overflow-y-auto">
+      <h4 class="font-bold text-slate-800 dark:text-white mb-3">প্রেসক্রিপশন আইটেম যোগ</h4>
+      <div class="flex gap-2 mb-3">
+        <button type="button" onclick="setChamberPrescriptionMode('master')" id="chamber-presc-master-btn" class="btn btn-sm btn-primary flex-1">মাস্টার ওষুধ</button>
+        <button type="button" onclick="setChamberPrescriptionMode('freetext')" id="chamber-presc-free-btn" class="btn btn-sm btn-secondary flex-1">ফ্রি-টেক্সট / কাস্টম</button>
+      </div>
+      <div id="chamber-prescription-builder-body"></div>
+      <button type="button" onclick="closeChamberPrescriptionBuilder()" class="btn btn-secondary btn-block mt-3">বন্ধ করুন</button>
+    </div>`;
+  document.body.appendChild(modal);
+  openAppModal(modal.id, closeChamberPrescriptionBuilder);
+  setChamberPrescriptionMode(chamberPrescriptionBuilderMode);
+}
+
+function closeChamberPrescriptionBuilder() {
+  document.getElementById('chamber-prescription-modal')?.remove();
+  clearTimeout(chamberPrescriptionSearchTimer);
+}
+
+function setChamberPrescriptionMode(mode) {
+  chamberPrescriptionBuilderMode = mode === 'freetext' ? 'freetext' : 'master';
+  const masterBtn = document.getElementById('chamber-presc-master-btn');
+  const freeBtn = document.getElementById('chamber-presc-free-btn');
+  if (masterBtn) masterBtn.className = `btn btn-sm flex-1 ${mode === 'master' ? 'btn-primary' : 'btn-secondary'}`;
+  if (freeBtn) freeBtn.className = `btn btn-sm flex-1 ${mode === 'freetext' ? 'btn-primary' : 'btn-secondary'}`;
+  const body = document.getElementById('chamber-prescription-builder-body');
+  if (!body) return;
+  if (mode === 'freetext') {
+    body.innerHTML = `
+      <div class="space-y-2">
+        <input id="chamber-p-free-name" type="text" maxlength="300" placeholder="ওষুধ / চিকিৎসা / কাস্টম নির্দেশনা *" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700"/>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="chamber-p-free-dosage" type="text" maxlength="100" placeholder="ডোজ" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700"/>
+          <input id="chamber-p-free-frequency" type="text" maxlength="100" placeholder="ফ্রিকোয়েন্সি" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700"/>
+          <input id="chamber-p-free-duration" type="text" maxlength="100" placeholder="সময়কাল" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700"/>
+          <input id="chamber-p-free-instruction" type="text" maxlength="300" placeholder="বিশেষ নির্দেশনা" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700"/>
+        </div>
+        <button type="button" onclick="addChamberFreePrescriptionItem()" class="btn btn-primary btn-block">কাস্টম আইটেম যোগ করুন</button>
+      </div>`;
+    document.getElementById('chamber-p-free-name')?.focus();
+  } else {
+    body.innerHTML = `
+      <input id="chamber-p-master-search" type="search" oninput="onChamberMasterPrescriptionSearch(this.value)" placeholder="Brand / Generic / Strength / Form খুঁজুন" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700"/>
+      <div id="chamber-p-master-results" class="mt-2 space-y-1"></div>`;
+    renderChamberMasterPrescriptionResults('');
+  }
+}
+
+function onChamberMasterPrescriptionSearch(query) {
+  renderChamberMasterPrescriptionResults(query);
+  clearTimeout(chamberPrescriptionSearchTimer);
+  const term = String(query || '').trim();
+  if (term.length < 2 || typeof apiSearchGlobalMedicines !== 'function') return;
+  chamberPrescriptionSearchTimer = setTimeout(async () => {
+    try {
+      const res = await apiSearchGlobalMedicines(term);
+      if (!res.success || !Array.isArray(res.results)) return;
+      const box = document.getElementById('chamber-p-master-results');
+      if (!box) return;
+      const existing = box.innerHTML;
+      const globalRows = res.results.slice(0, 5).map(m => `
+        <div class="flex justify-between gap-2 border-t border-slate-100 dark:border-slate-700 py-1.5">
+          <div class="text-xs text-slate-600 dark:text-slate-300">${esc(`${m.brand || ''} ${m.doseForm || ''} ${m.strength || ''}`.trim())}</div>
+          <span class="text-[10px] text-slate-400">গ্লোবাল; স্থানীয় master না</span>
+        </div>`).join('');
+      box.innerHTML = existing + (globalRows ? `<div class="text-[10px] text-slate-400 mt-2">গ্লোবাল রেফারেন্স</div>${globalRows}` : '');
+    } catch (_) {}
+  }, 300);
+}
+
+function renderChamberMasterPrescriptionResults(query) {
+  const box = document.getElementById('chamber-p-master-results');
+  if (!box) return;
+  const term = String(query || '').trim().toLowerCase();
+  const matches = APP_STATE.medicines
+    .filter(m => !term || `${m.brand || ''} ${m.generic || ''} ${m.doseForm || ''} ${m.strength || ''}`.toLowerCase().includes(term))
+    .slice(0, 8);
+  if (!matches.length) {
+    box.innerHTML = '<div class="text-xs text-slate-400 py-2">মাস্টার ওষুধ মেলেনি।</div>';
+    return;
+  }
+  box.innerHTML = matches.map(m => {
+    const inv = APP_STATE.inventory.find(row => row.medId === m.id);
+    const stock = Number(inv?.totalStock) || 0;
+    return `<div class="border-b border-slate-100 dark:border-slate-700 py-2">
+      <div class="flex justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(`${m.brand || ''} ${m.doseForm || ''} ${m.strength || ''}`.trim())}</div>
+          <div class="text-[10px] ${stock > 0 ? 'text-emerald-600' : 'text-red-500'}">${stock > 0 ? `স্টকে আছে (${stock})` : 'স্টক শূন্য / স্টকের বাইরে'}</div>
+        </div>
+        <button type="button" onclick="addChamberMasterPrescriptionItem('${esc(m.id)}')" class="text-brand text-xs font-semibold whitespace-nowrap">যোগ করুন</button>
+      </div>
+      <div class="grid grid-cols-2 gap-1 mt-2">
+        <input id="chamber-p-dose-${m.id}" type="text" maxlength="100" placeholder="ডোজ" class="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700"/>
+        <input id="chamber-p-frequency-${m.id}" type="text" maxlength="100" placeholder="ফ্রিকোয়েন্সি" class="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700"/>
+        <input id="chamber-p-duration-${m.id}" type="text" maxlength="100" placeholder="সময়কাল" class="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700"/>
+        <input id="chamber-p-instruction-${m.id}" type="text" maxlength="300" placeholder="নির্দেশনা" class="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700"/>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function addChamberMasterPrescriptionItem(medId) {
+  const med = APP_STATE.medicines.find(m => m.id === medId);
+  if (!med) return showChamberError('এই মাস্টার ওষুধটি খুঁজে পাওয়া যায়নি।');
+  const inv = APP_STATE.inventory.find(row => row.medId === medId);
+  const stock = Number(inv?.totalStock) || 0;
+  const name = `${med.brand || ''} ${med.doseForm || ''} ${med.strength || ''}`.trim();
+  chamberPrescriptionDraft.push({
+    id: 'RX-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+    source: 'master',
+    medId,
+    name,
+    brand: med.brand || '',
+    generic: med.generic || '',
+    doseForm: med.doseForm || '',
+    strength: med.strength || '',
+    dosage: document.getElementById(`chamber-p-dose-${medId}`)?.value.trim() || '',
+    frequency: document.getElementById(`chamber-p-frequency-${medId}`)?.value.trim() || '',
+    duration: document.getElementById(`chamber-p-duration-${medId}`)?.value.trim() || '',
+    instruction: document.getElementById(`chamber-p-instruction-${medId}`)?.value.trim() || '',
+    stockAvailable: stock > 0,
+  });
+  renderChamberPrescriptionList();
+  toast('মাস্টার প্রেসক্রিপশন আইটেম যোগ হয়েছে।', 's');
+}
+
+function sendChamberPrescriptionsToPOS(visitId) {
+  if (APP_STATE.readOnly) return toast('Read-only মোডে POS-এ ওষুধ পাঠানো যাবে না।', 'w');
+  const visit = findChamberVisit(visitId);
+  if (!visit) return showChamberError('ভিজিট পাওয়া যায়নি।');
+  const stocked = (Array.isArray(visit.prescriptionItems) ? visit.prescriptionItems : [])
+    .filter(item => item && item.source === 'master' && item.medId);
+  let added = 0;
+  stocked.forEach(item => {
+    const inv = APP_STATE.inventory.find(row => row.medId === item.medId);
+    if (!inv || (Number(inv.totalStock) || 0) <= 0) return;
+    const nearest = (inv.batches || []).find(batch => (Number(batch.stock) || 0) > 0);
+    APP_STATE.posItems.push({
+      medId: item.medId,
+      name: item.name || `${item.brand || ''} ${item.doseForm || ''} ${item.strength || ''}`.trim(),
+      qty: 1,
+      price: Number(inv.sellPrice) || 0,
+      costPrice: Number(nearest?.cost) || 0,
+      discountPct: 0,
+      discountAmt: 0,
+      prescriptionVisitId: visit.id,
+      prescriptionLineId: item.id,
+      prescriptionSource: 'master',
+      prescriptionInstruction: [item.dosage, item.frequency, item.duration, item.instruction].filter(Boolean).join(' · '),
+    });
+    added++;
+  });
+  if (!added) return toast('স্টকযুক্ত কোনো মাস্টার প্রেসক্রিপশন আইটেম পাওয়া যায়নি।', 'w');
+  goTab('pos');
+  toast(`${added}টি স্টকযুক্ত প্রেসক্রিপশন আইটেম POS-এ যোগ হয়েছে।`, 's');
+}
+
+function printChamberPrescription(visitId) {
+  const visit = findChamberVisit(visitId);
+  if (!visit) return showChamberError('ভিজিট পাওয়া যায়নি।');
+  const items = Array.isArray(visit.prescriptionItems) ? visit.prescriptionItems : [];
+  const rows = items.length ? items.map((item, index) => `
+    <tr><td>${index + 1}</td><td>${esc(item.name || '')}</td><td>${esc([item.dosage, item.frequency, item.duration].filter(Boolean).join(' · '))}</td><td>${esc(item.instruction || '')}</td></tr>`).join('')
+    : '<tr><td colspan="4">কোনো প্রেসক্রিপশন আইটেম নেই</td></tr>';
+  const printWindow = window.open('', '_blank', 'width=800,height=600');
+  if (!printWindow) return toast('Print popup ব্লক হয়েছে।', 'w');
+  printWindow.document.write(`<!doctype html><html><head><title>Prescription</title><style>body{font-family:sans-serif;padding:24px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:8px;text-align:left;font-size:13px}</style></head><body>
+    <h2>Talukdar Chikitsaloy</h2><p><strong>${esc(visit.name || '')}</strong> · বয়স ${esc(visit.age || 0)} · ফোন ${esc(visit.phone || '')}</p>
+    <p>তারিখ: ${esc(visit.date || '')} · ধরন: ${esc(chamberServiceDomain(visit) === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার')} · বিভাগ: ${esc(visit.category || '')}</p>
+    <table><thead><tr><th>#</th><th>ওষুধ/আইটেম</th><th>ডোজ/ফ্রিকোয়েন্সি/সময়</th><th>নির্দেশনা</th></tr></thead><tbody>${rows}</tbody></table>
+  </body></html>`);
+  printWindow.document.close();
+  printWindow.focus();
+  printWindow.print();
+}
+
+function addChamberFreePrescriptionItem() {
+  const name = document.getElementById('chamber-p-free-name')?.value.trim() || '';
+  if (!name) return showChamberError('কাস্টম আইটেমের নাম লিখুন।');
+  chamberPrescriptionDraft.push({
+    id: 'RX-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+    source: 'freetext',
+    medId: null,
+    name,
+    brand: name,
+    generic: '',
+    doseForm: '',
+    strength: '',
+    dosage: document.getElementById('chamber-p-free-dosage')?.value.trim() || '',
+    frequency: document.getElementById('chamber-p-free-frequency')?.value.trim() || '',
+    duration: document.getElementById('chamber-p-free-duration')?.value.trim() || '',
+    instruction: document.getElementById('chamber-p-free-instruction')?.value.trim() || '',
+    stockAvailable: false,
+  });
+  closeChamberPrescriptionBuilder();
+  renderChamberPrescriptionList();
+  toast('কাস্টম প্রেসক্রিপশন আইটেম যোগ হয়েছে।', 's');
 }
 
 function renderChamberMedicineReferences(query) {
@@ -330,7 +573,7 @@ function findChamberVisit(visitId) {
 
 function canEditChamberVisits() {
   return !APP_STATE.readOnly
-    && (!APP_STATE.isStaffMember || APP_STATE.staffRole === 'manager');
+    && (!APP_STATE.isStaffMember || ['manager', 'doctor'].includes(APP_STATE.staffRole));
 }
 
 function editChamberVisit(visitId) {
@@ -350,13 +593,17 @@ function editChamberVisit(visitId) {
   document.getElementById('chamber-note').value = visit.note || '';
   document.getElementById('chamber-followup').value = visit.followUpDate || '';
   document.getElementById('chamber-fee').value = visit.fee || 0;
+  chamberPrescriptionDraft = (Array.isArray(visit.prescriptionItems) ? visit.prescriptionItems : []).map(item => ({ ...item }));
+  renderChamberPrescriptionList();
 
   ['chamber-phone', 'chamber-name', 'chamber-age'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.readOnly = true;
   });
 
-  const canEditFee = !APP_STATE.isStaffMember || chamberManagerCanEditFee;
+  const isOwner = !APP_STATE.isStaffMember;
+  const isManager = APP_STATE.staffRole === 'manager';
+  const canEditFee = isOwner || (isManager && chamberManagerCanEditFee);
   const feeInput = document.getElementById('chamber-fee');
   if (feeInput) feeInput.readOnly = !canEditFee;
 
@@ -377,6 +624,8 @@ function editChamberVisit(visitId) {
 
 function cancelChamberEdit() {
   chamberEditingVisitId = null;
+  chamberPrescriptionDraft = [];
+  renderChamberPrescriptionList();
   ['chamber-phone', 'chamber-name', 'chamber-age'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.readOnly = false;
@@ -390,6 +639,8 @@ function cancelChamberEdit() {
   document.getElementById('chamber-category').value = 'Ortho';
   document.getElementById('chamber-note').value = '';
   document.getElementById('chamber-followup').value = '';
+  chamberPrescriptionDraft = [];
+  renderChamberPrescriptionList();
   document.getElementById('chamber-fee').value = '';
   const lock = document.getElementById('chamber-edit-lock');
   if (lock) {
@@ -405,7 +656,7 @@ function cancelChamberEdit() {
 }
 
 async function deleteChamberVisit(visitId) {
-  if (!canEditChamberVisits()) return;
+  if (APP_STATE.readOnly || APP_STATE.isStaffMember && APP_STATE.staffRole !== 'manager') return;
   if (!visitId || !confirm('এই ভিজিট মুছে ফেলতে চান?')) return;
   const res = await apiDeleteChamberVisit(visitId);
   if (!res.success) {
@@ -453,13 +704,16 @@ async function saveChamberVisit(sendToPos) {
         showChamberError('এডিট করা ভিজিটটি খুঁজে পাওয়া যায়নি।');
         return;
       }
-      const canEditFee = !APP_STATE.isStaffMember || chamberManagerCanEditFee;
+      const isOwner = !APP_STATE.isStaffMember;
+      const isManager = APP_STATE.staffRole === 'manager';
+      const canEditFee = isOwner || (isManager && chamberManagerCanEditFee);
       const fields = {
         serviceDomain,
         category,
         note,
         followUpDate,
         fee: canEditFee ? round2(fee) : (existing.fee || 0),
+        prescriptionItems: chamberPrescriptionDraft,
       };
       const res = await apiUpdateChamberVisit(chamberEditingVisitId, fields);
       if (!res.success) {
@@ -484,10 +738,12 @@ async function saveChamberVisit(sendToPos) {
       note,
       followUpDate,
       fee: round2(fee),
+      prescriptionItems: chamberPrescriptionDraft,
       createdByUid: APP_STATE.currentUser.uid,
       createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     };
-    await visitRef.set(visit);
+    const addRes = await apiAddChamberVisit(visit);
+    if (!addRes.success) throw new Error(addRes.message);
 
     document.getElementById('chamber-note').value = '';
     document.getElementById('chamber-followup').value = '';
@@ -589,13 +845,17 @@ function renderChamberVisitData() {
 function renderChamberVisitRow(visit, isFollowup) {
   const dateLabel = isFollowup ? visit.followUpDate : visit.date;
   const domainLabel = chamberServiceDomain(visit) === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার';
-  const canEditOrDelete = !APP_STATE.readOnly
+  const canEdit = !APP_STATE.readOnly
+    && (!APP_STATE.isStaffMember || ['manager', 'doctor'].includes(APP_STATE.staffRole));
+  const canDelete = !APP_STATE.readOnly
     && (!APP_STATE.isStaffMember || APP_STATE.staffRole === 'manager');
+  const prescriptionCount = Array.isArray(visit.prescriptionItems) ? visit.prescriptionItems.length : 0;
   const visitId = esc(visit.id || '');
-  const actions = canEditOrDelete && visit.id ? `
+  const actions = visit.id ? `
     <div class="flex justify-end gap-3 mt-1">
-      <button type="button" onclick="editChamberVisit('${visitId}')" class="text-brand text-[11px] font-semibold"><i class="fa-solid fa-pen mr-1"></i>এডিট</button>
-      <button type="button" onclick="deleteChamberVisit('${visitId}')" class="text-red-500 text-[11px] font-semibold"><i class="fa-solid fa-trash mr-1"></i>মুছুন</button>
+      ${prescriptionCount ? `<button type="button" onclick="printChamberPrescription('${visitId}')" class="text-slate-500 text-[11px] font-semibold"><i class="fa-solid fa-print mr-1"></i>প্রেসক্রিপশন</button><button type="button" onclick="sendChamberPrescriptionsToPOS('${visitId}')" class="text-emerald-600 text-[11px] font-semibold"><i class="fa-solid fa-capsules mr-1"></i>স্টক ওষুধ POS</button>` : ''}
+      ${canEdit ? `<button type="button" onclick="editChamberVisit('${visitId}')" class="text-brand text-[11px] font-semibold"><i class="fa-solid fa-pen mr-1"></i>এডিট</button>` : ''}
+      ${canDelete ? `<button type="button" onclick="deleteChamberVisit('${visitId}')" class="text-red-500 text-[11px] font-semibold"><i class="fa-solid fa-trash mr-1"></i>মুছুন</button>` : ''}
     </div>` : '';
   return `<div class="border-b border-slate-100 dark:border-slate-700/60 pb-2 last:border-0">
     <div class="flex justify-between gap-2">

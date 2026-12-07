@@ -78,6 +78,9 @@ async function handleFirstLogin(user, ref) {
 
     if (lookupDoc.exists) {
       const { ownerUid, role } = lookupDoc.data();
+      if (!['manager', 'cashier', 'doctor'].includes(role)) {
+        throw new Error('অবৈধ স্টাফ role — মালিকের সাথে যোগাযোগ করুন।');
+      }
 
       const staffProfile = {
         email: user.email, displayName: user.displayName || '', photoURL: user.photoURL || '',
