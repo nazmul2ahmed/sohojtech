@@ -69,13 +69,21 @@ function computeDashboardMetrics(state) {
 
   // ── P&L (Accrual — বাকি আদায় এখানে নেই) ──
   let revenue = 0, cogs = 0, discountTotal = 0, newDueToday = 0, cashFromSalesToday = 0;
+  let chamberRevenue = 0, homeCareRevenue = 0;
   todaySales.forEach(sale => {
     (sale.items || []).forEach(item => {
       const gross = item.qty * item.price;
       const disc = gross * (item.discountPct / 100);
-      revenue += (gross - disc);
-      discountTotal += disc;
-      cogs += item.qty * (item.costPrice || 0);
+      const net = gross - disc;
+      if (item.isService === true) {
+        discountTotal += disc;
+        if (item.serviceDomain === 'home_service') homeCareRevenue += net;
+        else chamberRevenue += net;
+      } else {
+        revenue += net;
+        discountTotal += disc;
+        cogs += item.qty * (item.costPrice || 0);
+      }
     });
     newDueToday += (sale.due || 0);
     cashFromSalesToday += (sale.cashPaid || 0);
@@ -94,6 +102,9 @@ function computeDashboardMetrics(state) {
   const netRevenue = round2(revenue - revenueReturnToday);
   const netCogs = round2(cogs - cogsReturnToday);
   const grossProfit = round2(netRevenue - netCogs);
+  const pharmacyRevenue = round2(revenue);
+  chamberRevenue = round2(chamberRevenue);
+  homeCareRevenue = round2(homeCareRevenue);
   const todayExpenseTotal = todayExpenses.reduce((a, b) => a + b.amount, 0);
   const netProfit = round2(grossProfit - todayExpenseTotal - writeOffLossToday);
 
@@ -135,6 +146,7 @@ function computeDashboardMetrics(state) {
 
   return {
     netRevenue, netCogs, discountTotal, grossProfit, todayExpenseTotal, netProfit,
+    pharmacyRevenue, chamberRevenue, homeCareRevenue,
     newDueToday, cashFromSalesToday, dueCollectedToday, cashPurchaseToday, supplierPaymentTotal,
     cashIn, cashOut, netCashFlow,
     totalCustDue, totalSupPayable, dueCustomers, netReceivableChange,
@@ -168,6 +180,7 @@ function computeMonthlyGrossProfit(fromDate, toDate) {
   let revenue = 0, cogs = 0;
   sales.forEach(sale => {
     (sale.items || []).forEach(item => {
+      if (item.isService === true) return;
       const gross = item.qty * item.price;
       const disc = gross * (item.discountPct || 0) / 100;
       revenue += (gross - disc);
@@ -438,6 +451,12 @@ function renderDashboardModule() {
       ${kpiCard('নিট মুনাফা (Net Profit)', (m.netProfit >= 0 ? '৳' : '−৳') + fmtK(Math.abs(m.netProfit)), 'Revenue − COGS − Expense − Write-off', 'fa-chart-line', m.netProfit >= 0 ? 'green' : 'red')}
       ${kpiCard('আজ নগদ আদায় (Cash In)', '৳' + fmtK(m.cashIn), 'বিক্রয় নগদ + বাকি আদায়', 'fa-hand-holding-dollar', 'green')}
       ${kpiCard('আজ বাকি আদায়', '৳' + fmtK(m.dueCollectedToday), m.paymentCount + ' টি পেমেন্ট', 'fa-money-bill-transfer', 'orange')}
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+      ${kpiCard('ফার্মেসি বিক্রয়', '৳' + fmtK(m.pharmacyRevenue), 'শুধু ওষুধ/নন-সার্ভিস আইটেম', 'fa-capsules', 'blue')}
+      ${kpiCard('চেম্বার ফি', '৳' + fmtK(m.chamberRevenue), 'চেম্বার/Ortho/Procedure ফি', 'fa-user-doctor', 'green')}
+      ${kpiCard('হোম কেয়ার ফি', '৳' + fmtK(m.homeCareRevenue), 'হোম-সার্ভিস ফি', 'fa-house-medical', 'orange')}
     </div>
 
     ${renderInMemoryDashboardBreakdowns(inMemorySummary)}

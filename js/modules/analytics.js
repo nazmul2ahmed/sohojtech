@@ -120,6 +120,7 @@ function renderAnaBody() {
   sales.forEach(s => {
     let saleRev = 0;
     (s.items || []).forEach(item => {
+      if (!item || item.isService === true || !item.medId) return;
       const gross = item.qty * item.price;
       const disc = gross * (item.discountPct || 0) / 100;
       const net = gross - disc;
@@ -133,7 +134,7 @@ function renderAnaBody() {
       catMap[cat] = round2((catMap[cat] || 0) + net);
     });
     dayMap[s.date] = round2((dayMap[s.date] || 0) + saleRev);
-    if (s.customerId !== 'WALK_IN') {
+    if (saleRev > 0 && s.customerId !== 'WALK_IN') {
       if (!custMap[s.customerId]) custMap[s.customerId] = { name: s.customerName, revenue: 0, count: 0 };
       custMap[s.customerId].revenue += saleRev; custMap[s.customerId].count += 1;
     }
@@ -149,6 +150,7 @@ function renderAnaBody() {
   const safeArray = value => Array.isArray(value) ? value : [];
   let medicineRevenue = 0, serviceRevenue = 0;
   const purchaseSupplierMap = {}, manualIncomeMap = {}, expenseCategoryMap = {}, movementMap = {};
+  const serviceDomainMap = {}, serviceCategoryMap = {};
 
   sales.forEach(sale => {
     safeArray(sale.items).forEach(item => {
@@ -156,8 +158,17 @@ function renderAnaBody() {
       const gross = (Number(item.qty) || 0) * (Number(item.price) || 0);
       const discount = gross * ((Number(item.discountPct) || 0) / 100);
       const net = gross - discount;
-      if (item.isService || !item.medId) serviceRevenue += net;
-      else medicineRevenue += net;
+      if (item.isService === true || !item.medId) {
+        serviceRevenue += net;
+        if (item.isService === true) {
+          const domain = item.serviceDomain === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার';
+          const category = String(item.serviceCategory || 'অনির্দিষ্ট').trim() || 'অনির্দিষ্ট';
+          serviceDomainMap[domain] = round2((serviceDomainMap[domain] || 0) + net);
+          serviceCategoryMap[category] = round2((serviceCategoryMap[category] || 0) + net);
+        }
+      } else {
+        medicineRevenue += net;
+      }
       if (!item.isService && item.medId) {
         movementMap[item.medId] = (movementMap[item.medId] || 0) + (Number(item.qty) || 0);
       }
@@ -168,6 +179,8 @@ function renderAnaBody() {
   const medicineServiceTotal = medicineRevenue + serviceRevenue;
   const medicineShare = medicineServiceTotal > 0 ? (medicineRevenue / medicineServiceTotal) * 100 : 0;
   const serviceShare = medicineServiceTotal > 0 ? (serviceRevenue / medicineServiceTotal) * 100 : 0;
+  const serviceDomainList = Object.entries(serviceDomainMap).sort((a, b) => b[1] - a[1]);
+  const serviceCategoryList = Object.entries(serviceCategoryMap).sort((a, b) => b[1] - a[1]);
 
   safeArray(APP_STATE.incomes).filter(i => i && i.date >= from && i.date <= to).forEach(i => {
     const category = String(i.category || 'অনির্দিষ্ট').trim() || 'অনির্দিষ্ট';
@@ -283,6 +296,7 @@ function renderAnaBody() {
               <div class="flex justify-between text-xs mb-1"><span class="text-slate-500">সার্ভিস/নন-মেডিসিন</span><span class="font-mono font-bold">৳${fmtK(serviceRevenue)} (${Math.round(serviceShare)}%)</span></div>
               <div class="h-2.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div class="h-full bg-emerald-500" style="width:${Math.round(serviceShare)}%"></div></div>
             </div>
+            ${serviceDomainList.length ? `<div class="border-t border-slate-200 dark:border-slate-700 pt-3 space-y-1">${serviceDomainList.map(([domain, amount]) => `<div class="flex justify-between gap-2 text-xs"><span class="text-slate-500">${esc(domain)}</span><span class="font-mono font-bold text-emerald-600">৳${fmtK(amount)}</span></div>`).join('')}${serviceCategoryList.length ? serviceCategoryList.map(([category, amount]) => `<div class="flex justify-between gap-2 text-xs"><span class="text-slate-400 pl-2">${esc(category)}</span><span class="font-mono text-slate-600 dark:text-slate-300">৳${fmtK(amount)}</span></div>`).join('') : ''}</div>` : ''}
           </div>` : emptyRow('নির্বাচিত মেয়াদে বিক্রয় নেই')}
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">

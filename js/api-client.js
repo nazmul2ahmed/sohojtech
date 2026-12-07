@@ -545,6 +545,26 @@ function restockBatchesFromConsumed(batches, item, fallbackBatchIdPrefix, sellFa
 async function apiSubmitSale(sale, opts = {}) {
   const isRetry = !!opts.isRetry;
   if (!sale.createdByUid) sale.createdByUid = APP_STATE.currentUser?.uid || null; // ✅ [Track A]
+  let pharmacyTotalBill = 0;
+  let serviceFeeTotal = 0;
+  let chamberFeeTotal = 0;
+  let homeCareFeeTotal = 0;
+  (Array.isArray(sale.items) ? sale.items : []).forEach(item => {
+    if (!item) return;
+    const gross = round2((Number(item.qty) || 0) * (Number(item.price) || 0));
+    const net = round2(Math.max(0, gross - (Number(item.discountAmt) || 0)));
+    if (item.isService === true) {
+      serviceFeeTotal = round2(serviceFeeTotal + net);
+      if (item.serviceDomain === 'home_service') homeCareFeeTotal = round2(homeCareFeeTotal + net);
+      else chamberFeeTotal = round2(chamberFeeTotal + net);
+    } else {
+      pharmacyTotalBill = round2(pharmacyTotalBill + net);
+    }
+  });
+  sale.pharmacyTotalBill = pharmacyTotalBill;
+  sale.serviceFeeTotal = serviceFeeTotal;
+  sale.chamberFeeTotal = chamberFeeTotal;
+  sale.homeCareFeeTotal = homeCareFeeTotal;
   if (!navigator.onLine) {
     if (isRetry) return { success: false, message: 'এখনো অফলাইন — পরের সাইকেলে আবার চেষ্টা হবে।' };
     return await queueSaleOffline(sale);

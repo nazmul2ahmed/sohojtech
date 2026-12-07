@@ -95,7 +95,44 @@ function buildLedgerEntries(dateStr) {
   const entries = [];
 
   APP_STATE.sales.filter(s => s.date === dateStr).forEach(s => {
-    entries.push({ type: 'income', category: 'বিক্রয়', desc: s.invoiceNo + ' — ' + s.customerName, amount: s.totalBill, deletable: false });
+    let pharmacyAmount = 0;
+    let chamberAmount = 0;
+    let homeCareAmount = 0;
+    const hasSplitTotals = Object.prototype.hasOwnProperty.call(s, 'pharmacyTotalBill')
+      || Object.prototype.hasOwnProperty.call(s, 'serviceFeeTotal');
+    if (hasSplitTotals) {
+      pharmacyAmount = round2(Number(s.pharmacyTotalBill) || 0);
+      chamberAmount = round2(Number(s.chamberFeeTotal) || 0);
+      homeCareAmount = round2(Number(s.homeCareFeeTotal) || 0);
+      if (!chamberAmount && !homeCareAmount) {
+        (Array.isArray(s.items) ? s.items : []).forEach(item => {
+          if (!item || item.isService !== true) return;
+          const net = round2(Math.max(0, ((Number(item.qty) || 0) * (Number(item.price) || 0)) - (Number(item.discountAmt) || 0)));
+          if (item.serviceDomain === 'home_service') homeCareAmount = round2(homeCareAmount + net);
+          else chamberAmount = round2(chamberAmount + net);
+        });
+      }
+    } else {
+      (Array.isArray(s.items) ? s.items : []).forEach(item => {
+        if (!item) return;
+        const net = round2(Math.max(0, ((Number(item.qty) || 0) * (Number(item.price) || 0)) - (Number(item.discountAmt) || 0)));
+        if (item.isService === true) {
+          if (item.serviceDomain === 'home_service') homeCareAmount = round2(homeCareAmount + net);
+          else chamberAmount = round2(chamberAmount + net);
+        } else {
+          pharmacyAmount = round2(pharmacyAmount + net);
+        }
+      });
+    }
+    if (pharmacyAmount > 0) {
+      entries.push({ type: 'income', category: 'ফার্মেসি বিক্রয়', desc: s.invoiceNo + ' — ' + s.customerName, amount: pharmacyAmount, deletable: false });
+    }
+    if (chamberAmount > 0) {
+      entries.push({ type: 'income', category: 'চেম্বার সেবা ফি', desc: s.invoiceNo + ' — ' + s.customerName, amount: chamberAmount, deletable: false });
+    }
+    if (homeCareAmount > 0) {
+      entries.push({ type: 'income', category: 'হোম সার্ভিস ফি', desc: s.invoiceNo + ' — ' + s.customerName, amount: homeCareAmount, deletable: false });
+    }
   });
 
   (APP_STATE.payments || []).filter(p => p.date === dateStr).forEach(p => {

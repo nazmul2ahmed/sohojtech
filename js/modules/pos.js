@@ -115,6 +115,7 @@ function renderPOSModule() {
         <div class="bg-[#0D1B2A] rounded-xl p-5 text-white">
           <h6 class="text-[11px] uppercase tracking-wider text-white/40 mb-3">বিল সারসংক্ষেপ</h6>
           <div class="flex justify-between text-sm py-1.5 border-b border-white/10"><span class="text-white/70">মোট ওষুধ মূল্য</span><span id="bs-med" class="font-mono">৳০.০০</span></div>
+          <div class="flex justify-between text-sm py-1.5 border-b border-white/10"><span class="text-white/70">চেম্বার/হোম ফি</span><span id="bs-service" class="font-mono">৳০.০০</span></div>
           <div class="flex justify-between text-sm py-1.5 border-b border-white/10"><span class="text-white/70">ডিসকাউন্ট</span><span id="bs-disc" class="font-mono">৳০.০০</span></div>
           <div class="flex justify-between items-center py-2 border-b border-white/10"><span class="font-semibold">মোট দেয়</span><span id="bs-total" class="font-mono font-bold text-lg text-[#5AB4FF]">৳০.০০</span></div>
           <div class="flex justify-between text-sm py-1.5"><span class="text-white/70">নগদ</span><span id="bs-cash" class="font-mono">৳০.০০</span></div>
@@ -432,32 +433,45 @@ document.addEventListener('keydown', (e) => {
 function calcPOSTotals() {
   APP_STATE.posGrossDiscPct = APP_STATE.posGrossDiscPct || 0;
 
-  let medTotal = 0;
-  APP_STATE.posItems.forEach(item => { medTotal += (item.qty || 0) * (item.price || 0); });
-  medTotal = round2(medTotal);
+  let medGross = 0;
+  let serviceGross = 0;
+  APP_STATE.posItems.forEach(item => {
+    const gross = (item.qty || 0) * (item.price || 0);
+    if (item.isService) serviceGross += gross;
+    else medGross += gross;
+  });
+  medGross = round2(medGross);
+  serviceGross = round2(serviceGross);
 
-  const eligibleGross = round2(APP_STATE.posItems.filter(it => !(it.discountAmt > 0))
+  const eligibleGross = round2(APP_STATE.posItems.filter(it => !it.isService && !(it.discountAmt > 0))
     .reduce((a, it) => a + (it.qty || 0) * (it.price || 0), 0));
   APP_STATE.posGrossDiscAmt = round2(eligibleGross * APP_STATE.posGrossDiscPct / 100);
 
   const grossMap = distributeGrossDiscount(
-    APP_STATE.posItems, APP_STATE.posGrossDiscAmt,
+    APP_STATE.posItems.filter(it => !it.isService), APP_STATE.posGrossDiscAmt,
     it => (it.qty || 0) * (it.price || 0), it => it.discountAmt || 0
   );
 
   let discTotal = 0;
+  let medicineDiscTotal = 0;
+  let serviceDiscTotal = 0;
   APP_STATE.posItems.forEach(item => {
     const inline = item.discountAmt || 0;
     const effective = inline > 0 ? inline : (grossMap.get(item) || 0);
     item._effectiveDiscountAmt = effective;
     discTotal += effective;
+    if (item.isService) serviceDiscTotal += effective;
+    else medicineDiscTotal += effective;
   });
   discTotal = round2(discTotal);
+  const medicineTotal = round2(Math.max(0, medGross - medicineDiscTotal));
+  const serviceTotal = round2(Math.max(0, serviceGross - serviceDiscTotal));
 
-  const grandTotal = Math.max(0, round2(medTotal - discTotal));
+  const grandTotal = round2(medicineTotal + serviceTotal);
   document.getElementById('pos-total').value = grandTotal.toFixed(2);
   onPOSCashChange();
-  setText('bs-med', '৳' + fmt(medTotal));
+  setText('bs-med', '৳' + fmt(medicineTotal));
+  setText('bs-service', '৳' + fmt(serviceTotal));
   setText('bs-disc', '৳' + fmt(discTotal));
   setText('bs-total', '৳' + fmt(grandTotal));
 
@@ -533,12 +547,30 @@ async function submitPOSSale() {
     const { _effectiveDiscountAmt, ...rest } = i;
     return { ...rest, discountAmt: effective, discountPct: gross > 0 ? round2((effective / gross) * 100) : 0 };
   });
+  let pharmacyTotalBill = 0;
+  let serviceFeeTotal = 0;
+  let chamberFeeTotal = 0;
+  let homeCareFeeTotal = 0;
+  finalItems.forEach(item => {
+    const net = round2(Math.max(0, (item.qty || 0) * (item.price || 0) - (item.discountAmt || 0)));
+    if (item.isService) {
+      serviceFeeTotal = round2(serviceFeeTotal + net);
+      if (item.serviceDomain === 'home_service') homeCareFeeTotal = round2(homeCareFeeTotal + net);
+      else chamberFeeTotal = round2(chamberFeeTotal + net);
+    } else {
+      pharmacyTotalBill = round2(pharmacyTotalBill + net);
+    }
+  });
 
   const sale = {
     invoiceNo, date, customerId: custId, customerName: custName,
     items: finalItems,
     totalBill: total, cashPaid, due, type: due > 0 ? 'বাকি' : 'নগদ',
     grossDiscountPct: APP_STATE.posGrossDiscPct || 0,
+    pharmacyTotalBill,
+    serviceFeeTotal,
+    chamberFeeTotal,
+    homeCareFeeTotal,
   };
 
   const btn = document.getElementById('pos-submit-btn');
