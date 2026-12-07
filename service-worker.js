@@ -18,10 +18,10 @@ const PRECACHE_URLS = [
   './js/modules/returns.js', './js/modules/opening.js', './js/modules/inventory.js',
   './js/modules/medicine.js', './js/modules/customers.js', './js/modules/suppliers.js',
   './js/modules/accounts.js', './js/modules/settings.js', './js/modules/admin.js',
-  './js/modules/ads.js', './js/modules/staff.js',
+  './js/modules/ads.js', './js/staff.js',
   './js/db-indexeddb.js', './js/sync-engine.js', './js/pin-lock.js',
   './js/auth.js', './js/api-client.js', './js/ai-service.js', './js/modules/ai-settings.js', './js/modules/analytics.js', './js/app.js',
-  './js/modules/tour.js', './js/modules/changelog.js', 
+  './js/modules/tour.js', './js/modules/changelog.js', './js/modules/reviewPrompt.js',
   './assets/icons/icon-192.png', './assets/icons/icon-512.png',
   './unsubscribe.html', 
 ];

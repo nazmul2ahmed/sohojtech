@@ -335,12 +335,17 @@ function applyMedicineToItem(i, med) {
     APP_STATE.posItems[i] = {
       medId: med.medId, name: med.brand, qty: APP_STATE.posItems[i].qty || 1,
       price: med.sellPrice || 0, costPrice: nearestBatch.cost || 0,
-      discountPct: APP_STATE.posItems[i].discountPct || 0,
+      discountPct: APP_STATE.posItems[i].medId === med.medId ? APP_STATE.posItems[i].discountPct || 0 : 0,
+      discountAmt: APP_STATE.posItems[i].medId === med.medId ? APP_STATE.posItems[i].discountAmt || 0 : 0,
     };
     document.getElementById(`pos-price-${i}`).value = med.sellPrice || 0;
   } else {
     APP_STATE.posItems[i] = { medId: '', name: '', qty: 1, price: 0, costPrice: 0, discountPct: 0 };
   }
+  const discountPctEl = document.getElementById(`pos-discpct-${i}`);
+  const discountAmtEl = document.getElementById(`pos-discamt-${i}`);
+  if (discountPctEl) discountPctEl.value = APP_STATE.posItems[i].discountPct || 0;
+  if (discountAmtEl) discountAmtEl.value = APP_STATE.posItems[i].discountAmt || 0;
   updateLineTotal(i);
   calcPOSTotals();
 }
@@ -489,18 +494,28 @@ async function submitPOSSale() {
   if (!custId) return showPOSError('গ্রাহক নির্বাচন করুন।');
   if (!validItems.length) return showPOSError('কমপক্ষে একটি ওষুধ যোগ করুন।');
 
+  const requestedByMed = new Map();
   for (const item of validItems) {
-    const inv = APP_STATE.inventory.find(m => m.medId === item.medId);
-    if (!inv || item.qty > inv.totalStock) {
-      return showPOSError(`"${item.name}" স্টক অপর্যাপ্ত। বর্তমান স্টক: ${inv ? inv.totalStock : 0}`);
+    const request = requestedByMed.get(item.medId) || { qty: 0, name: item.name };
+    request.qty += item.qty;
+    requestedByMed.set(item.medId, request);
+  }
+  for (const [medId, request] of requestedByMed) {
+    const inv = APP_STATE.inventory.find(m => m.medId === medId);
+    if (!inv || request.qty > inv.totalStock) {
+      return showPOSError(`"${request.name}" স্টক অপর্যাপ্ত। বর্তমান স্টক: ${inv ? inv.totalStock : 0}`);
     }
   }
 
   calcPOSTotals(); // ✅ item._effectiveDiscountAmt ফ্রেশ নিশ্চিত
 
   const total = parseFloat(document.getElementById('pos-total').value) || 0;
-  const cashPaid = parseFloat(document.getElementById('pos-cash').value) || 0;
-  const due = parseFloat(document.getElementById('pos-due').value) || 0;
+  const rawCash = parseFloat(document.getElementById('pos-cash').value) || 0;
+  const cashPaid = round2(Math.max(0, Math.min(total, rawCash)));
+  const due = round2(total - cashPaid);
+  document.getElementById('pos-cash').value = cashPaid;
+  APP_STATE.posCashPaid = cashPaid;
+  document.getElementById('pos-due').value = due.toFixed(2);
   const date = document.getElementById('pos-date').value || todayStr();
 
   if (due > 0 && custId === 'WALK_IN') return showPOSError('বাকি রাখতে হলে নিবন্ধিত গ্রাহক নির্বাচন করুন।');

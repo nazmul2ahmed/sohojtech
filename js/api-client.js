@@ -551,7 +551,18 @@ async function apiSubmitSale(sale, opts = {}) {
   }
 
   try {
-    const invRefs = sale.items.map(item => userCol('inventory').doc(item.medId));
+    const itemsByMedId = new Map();
+    for (const item of sale.items) {
+      let group = itemsByMedId.get(item.medId);
+      if (!group) {
+        group = { medId: item.medId, qty: 0, items: [] };
+        itemsByMedId.set(item.medId, group);
+      }
+      group.qty += item.qty;
+      group.items.push(item);
+    }
+    const inventoryGroups = [...itemsByMedId.values()];
+    const invRefs = inventoryGroups.map(group => userCol('inventory').doc(group.medId));
     const hasCustomer = sale.customerId && sale.customerId !== 'WALK_IN';
     const custRef = hasCustomer ? userCol('customers').doc(sale.customerId) : null;
     const saleRef = userCol('sales').doc(sale.invoiceNo);
@@ -571,20 +582,40 @@ async function apiSubmitSale(sale, opts = {}) {
       const currentBalance = await readCashBalance(tx);
 
       const invUpdates = [];
-      for (let i = 0; i < sale.items.length; i++) {
-        const item = sale.items[i], invDoc = invDocs[i];
-        if (!invDoc.exists) throw new Error(`"${item.name}" ইনভেন্টরিতে পাওয়া যায়নি।`);
-        const result = computeFEFODeduction(invDoc.data(), item.qty);
-        if (!result) throw new Error(`"${item.name}" স্টক অপর্যাপ্ত।`);
+      for (let i = 0; i < inventoryGroups.length; i++) {
+        const group = inventoryGroups[i], invDoc = invDocs[i];
+        if (!invDoc.exists) throw new Error(`"${group.items[0].name}" ইনভেন্টরিতে পাওয়া যায়নি।`);
+        const result = computeFEFODeduction(invDoc.data(), group.qty);
+        if (!result) throw new Error(`"${group.items[0].name}" স্টক অপর্যাপ্ত।`);
 
-        // ✅ ফিক্স: প্রথম-ব্যাচের cost না — একাধিক ব্যাচ থেকে কাটা হলে সঠিক
-        // weighted-average COGS এখন sale.items-এ বসানো হচ্ছে, commit হওয়ার আগেই।
-        item.costPrice = result.weightedCost;
-        item.consumedBatches = result.consumedBatches;
+        let batchIndex = 0;
+        let remainingBatchQty = result.consumedBatches[0]?.qty || 0;
+        for (const item of group.items) {
+          let remainingItemQty = item.qty;
+          let itemCost = 0;
+          const itemConsumedBatches = [];
+          while (remainingItemQty > 0) {
+            const consumedBatch = result.consumedBatches[batchIndex];
+            if (!consumedBatch || remainingBatchQty <= 0) {
+              throw new Error(`"${item.name}"-এর ব্যাচভিত্তিক স্টক বণ্টনে সমস্যা হয়েছে।`);
+            }
+            const qty = Math.min(remainingItemQty, remainingBatchQty);
+            itemConsumedBatches.push({ ...consumedBatch, qty });
+            itemCost += qty * (consumedBatch.cost || 0);
+            remainingItemQty -= qty;
+            remainingBatchQty -= qty;
+            if (remainingBatchQty <= 0) {
+              batchIndex++;
+              remainingBatchQty = result.consumedBatches[batchIndex]?.qty || 0;
+            }
+          }
+          item.costPrice = round2(itemCost / item.qty);
+          item.consumedBatches = itemConsumedBatches;
+        }
 
         // ✅ ফিক্স (ধাপ ২৩): computeInventoryDerivedFields() দিয়ে
         // status/nearestExpiry-সহ সব ফিল্ড ঠিকভাবে রিক্যালকুলেট
-        const med = APP_STATE.medicines.find(m => m.id === item.medId);
+        const med = APP_STATE.medicines.find(m => m.id === group.medId);
         const reorderLevel = med?.reorderLevel || APP_STATE.lowStockLevel || 10;
         const derived = computeInventoryDerivedFields(result.batches, reorderLevel);
 
