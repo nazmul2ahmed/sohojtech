@@ -48,6 +48,7 @@ async function initApp() {
       return;
     }
     Object.assign(APP_STATE, data);
+    APP_STATE.incomes = APP_STATE.incomes || [];
   } catch (err) {
     showFatalError('initApp() এ সমস্যা:\n' + err.message);
     return;

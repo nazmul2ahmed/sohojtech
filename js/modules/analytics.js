@@ -293,6 +293,7 @@ function mergeOlderHistoryIntoState(data) {
   APP_STATE.purchases = mergeArr(APP_STATE.purchases, data.purchases, 'purchaseId');
   APP_STATE.returns = mergeArr(APP_STATE.returns, data.returns, 'returnId');
   APP_STATE.expenses = mergeArr(APP_STATE.expenses, data.expenses, 'id');
+  APP_STATE.incomes = mergeArr(APP_STATE.incomes || [], data.incomes || [], 'id');
   APP_STATE.payments = mergeArr(APP_STATE.payments, data.payments, 'paymentId');
   APP_STATE.supplierPayments = mergeArr(APP_STATE.supplierPayments, data.supplierPayments, 'paymentId');
 }

@@ -463,9 +463,53 @@ service cloud.firestore {
     // ✅ [Track A] Accounts/Expenses — শুধু owner/manager, cashier-এর অ্যাক্সেস নেই
     match /users/{uid}/expenses/{expId} {
       allow read: if isTenantMember(uid);
-      allow create, update: if canWrite(uid, ['manager'])
+      allow create: if canWrite(uid, ['manager'])
+        && request.resource.data.id == expId
+        && isStr(request.resource.data, 'date')
+        && isStr(request.resource.data, 'description')
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 300
+        && isStr(request.resource.data, 'category')
+        && request.resource.data.category.size() > 0
+        && request.resource.data.category.size() <= 80
         && isRequired(request.resource.data, 'amount')
-        && isNonNegNum(request.resource.data, 'amount');
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0;
+      allow update: if canWrite(uid, ['manager'])
+        && request.resource.data.id == expId
+        && request.resource.data.keys().hasOnly([
+          'id', 'date', 'description', 'category', 'amount',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isStr(request.resource.data, 'date')
+        && isStr(request.resource.data, 'description')
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 300
+        && isStr(request.resource.data, 'category')
+        && request.resource.data.category.size() > 0
+        && request.resource.data.category.size() <= 80
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0;
+      allow delete: if canWrite(uid, ['manager']);
+    }
+
+    match /users/{uid}/incomes/{incomeId} {
+      allow read: if isTenantMember(uid);
+      allow create, update: if canWrite(uid, ['manager'])
+        && request.resource.data.keys().hasOnly([
+          'id', 'date', 'description', 'category', 'amount',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.id == incomeId
+        && isStr(request.resource.data, 'date')
+        && isStr(request.resource.data, 'description')
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 300
+        && isStr(request.resource.data, 'category')
+        && request.resource.data.category.size() > 0
+        && request.resource.data.category.size() <= 80
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0;
       allow delete: if canWrite(uid, ['manager']);
     }
 

@@ -1229,6 +1229,87 @@ async function apiDeleteExpense(expId) {
     return { success: true };
   } catch (err) { return { success: false, message: humanizeError(err) }; }
 }
+
+async function apiUpdateExpense(expense) {
+  if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
+  try {
+    const expRef = userCol('expenses').doc(expense.id);
+    await fbDb.runTransaction(async (tx) => {
+      const expDoc = await tx.get(expRef);
+      if (!expDoc.exists) throw new Error('খরচ এন্ট্রি পাওয়া যায়নি।');
+      const oldAmount = round2(expDoc.data().amount || 0);
+      const newAmount = round2(expense.amount || 0);
+      if (newAmount <= 0) throw new Error('খরচের পরিমাণ ০-এর বেশি হতে হবে।');
+      const currentBalance = await readCashBalance(tx);
+      tx.update(expRef, {
+        date: expense.date,
+        category: expense.category,
+        description: expense.description,
+        amount: newAmount,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      });
+      applyCashDelta(tx, currentBalance, -(newAmount - oldAmount));
+    });
+    return { success: true };
+  } catch (err) { return { success: false, message: humanizeError(err) }; }
+}
+
+async function apiAddIncome(income) {
+  if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
+  try {
+    const incomeRef = userCol('incomes').doc(income.id);
+    await fbDb.runTransaction(async (tx) => {
+      const existing = await tx.get(incomeRef);
+      if (existing.exists) return;
+      const amount = round2(income.amount || 0);
+      if (amount <= 0) throw new Error('আয়ের পরিমাণ ০-এর বেশি হতে হবে।');
+      const currentBalance = await readCashBalance(tx);
+      tx.set(incomeRef, income);
+      applyCashDelta(tx, currentBalance, amount);
+    });
+    return { success: true };
+  } catch (err) { return { success: false, message: humanizeError(err) }; }
+}
+
+async function apiUpdateIncome(income) {
+  if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
+  try {
+    const incomeRef = userCol('incomes').doc(income.id);
+    await fbDb.runTransaction(async (tx) => {
+      const incomeDoc = await tx.get(incomeRef);
+      if (!incomeDoc.exists) throw new Error('আয়ের এন্ট্রি পাওয়া যায়নি।');
+      const oldAmount = round2(incomeDoc.data().amount || 0);
+      const newAmount = round2(income.amount || 0);
+      if (newAmount <= 0) throw new Error('আয়ের পরিমাণ ০-এর বেশি হতে হবে।');
+      const currentBalance = await readCashBalance(tx);
+      tx.update(incomeRef, {
+        date: income.date,
+        category: income.category,
+        description: income.description,
+        amount: newAmount,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      });
+      applyCashDelta(tx, currentBalance, newAmount - oldAmount);
+    });
+    return { success: true };
+  } catch (err) { return { success: false, message: humanizeError(err) }; }
+}
+
+async function apiDeleteIncome(incomeId) {
+  if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
+  try {
+    const incomeRef = userCol('incomes').doc(incomeId);
+    await fbDb.runTransaction(async (tx) => {
+      const incomeDoc = await tx.get(incomeRef);
+      if (!incomeDoc.exists) throw new Error('আয়ের এন্ট্রি পাওয়া যায়নি।');
+      const amount = round2(incomeDoc.data().amount || 0);
+      const currentBalance = await readCashBalance(tx);
+      tx.delete(incomeRef);
+      applyCashDelta(tx, currentBalance, -amount);
+    });
+    return { success: true };
+  } catch (err) { return { success: false, message: humanizeError(err) }; }
+}
 async function apiSaveSettings(data) {
   if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
   try { await userCol('config').doc('settings').set(data, { merge: true }); return { success: true }; }
@@ -1482,12 +1563,13 @@ async function apiGetCompleteData() {
     const purQuery = userCol('purchases').where('date', '>=', cutoff).orderBy('date', 'desc').limit(HISTORY_CAP);
     const retQuery = userCol('returns').where('date', '>=', cutoff).orderBy('date', 'desc').limit(HISTORY_CAP);
 
-    const [medSnap, custSnap, supSnap, invSnap, saleSnap, purSnap, retSnap, expSnap, paySnap, supPaySnap, obSnap, settingsDoc] = await Promise.all([
+    const [medSnap, custSnap, supSnap, invSnap, saleSnap, purSnap, retSnap, expSnap, incomeSnap, paySnap, supPaySnap, obSnap, settingsDoc] = await Promise.all([
       cget2(userCol('medicines')), cget2(userCol('customers')), cget2(userCol('suppliers')), cget2(userCol('inventory')),
       cget2(salesQuery),
       cget2(purQuery),
       cget2(retQuery),
       cget2(userCol('expenses').where('date', '>=', cutoff)),
+      cget2(userCol('incomes').where('date', '>=', cutoff)),
       cget2(userCol('payments').where('date', '>=', cutoff)),
       cget2(userCol('supplierPayments').where('date', '>=', cutoff)),
       cget2(userCol('openingEntries')),
@@ -1512,6 +1594,7 @@ async function apiGetCompleteData() {
       suppliers: supSnap.docs.map(d => d.data()), inventory: invSnap.docs.map(d => d.data()),
       sales, purchases, returns,
       expenses: expSnap.docs.map(d => d.data()),
+      incomes: incomeSnap.docs.map(d => d.data()),
       payments: paySnap.docs.map(d => d.data()), supplierPayments: supPaySnap.docs.map(d => d.data()),
       openingEntries: obSnap.docs.map(d => d.data()),
       pharmacyName: settings.pharmacyName || 'আমার ফার্মেসি', ownerName: settings.ownerName || '',
@@ -1526,7 +1609,7 @@ async function apiGetCompleteData() {
       capReached,
     };
   } catch (err) {
-    return { success: false, message: humanizeError(err), medicines: [], customers: [], suppliers: [], inventory: [], sales: [], purchases: [], returns: [], expenses: [], payments: [], supplierPayments: [], openingEntries: [], capReached: { sales: false, purchases: false, returns: false } };
+    return { success: false, message: humanizeError(err), medicines: [], customers: [], suppliers: [], inventory: [], sales: [], purchases: [], returns: [], expenses: [], incomes: [], payments: [], supplierPayments: [], openingEntries: [], capReached: { sales: false, purchases: false, returns: false } };
   }
 }
 
@@ -1536,11 +1619,12 @@ async function apiGetCompleteData() {
 async function apiGetOlderHistory() {
   try {
     const cutoff = APP_STATE.historyCutoff || getCutoffDateStr();
-    const [saleSnap, purSnap, retSnap, expSnap, paySnap, supPaySnap] = await Promise.all([
+    const [saleSnap, purSnap, retSnap, expSnap, incomeSnap, paySnap, supPaySnap] = await Promise.all([
       cget2(userCol('sales').where('date', '<', cutoff)),
       cget2(userCol('purchases').where('date', '<', cutoff)),
       cget2(userCol('returns').where('date', '<', cutoff)),
       cget2(userCol('expenses').where('date', '<', cutoff)),
+      cget2(userCol('incomes').where('date', '<', cutoff)),
       cget2(userCol('payments').where('date', '<', cutoff)),
       cget2(userCol('supplierPayments').where('date', '<', cutoff)),
     ]);
@@ -1548,6 +1632,7 @@ async function apiGetOlderHistory() {
       success: true,
       sales: saleSnap.docs.map(d => d.data()), purchases: purSnap.docs.map(d => d.data()),
       returns: retSnap.docs.map(d => d.data()), expenses: expSnap.docs.map(d => d.data()),
+      incomes: incomeSnap.docs.map(d => d.data()),
       payments: paySnap.docs.map(d => d.data()), supplierPayments: supPaySnap.docs.map(d => d.data()),
     };
   } catch (err) {
@@ -1564,11 +1649,12 @@ async function apiGetOlderHistory() {
 // ────────────────────────────────────────────────────────────
 async function apiGetHistoryByPeriod(fromDate, toDate) {
   try {
-    const [saleSnap, purSnap, retSnap, expSnap, paySnap, supPaySnap] = await Promise.all([
+    const [saleSnap, purSnap, retSnap, expSnap, incomeSnap, paySnap, supPaySnap] = await Promise.all([
       cget2(userCol('sales').where('date', '>=', fromDate).where('date', '<=', toDate).orderBy('date', 'asc')),
       cget2(userCol('purchases').where('date', '>=', fromDate).where('date', '<=', toDate).orderBy('date', 'asc')),
       cget2(userCol('returns').where('date', '>=', fromDate).where('date', '<=', toDate).orderBy('date', 'asc')),
       cget2(userCol('expenses').where('date', '>=', fromDate).where('date', '<=', toDate)),
+      cget2(userCol('incomes').where('date', '>=', fromDate).where('date', '<=', toDate)),
       cget2(userCol('payments').where('date', '>=', fromDate).where('date', '<=', toDate)),
       cget2(userCol('supplierPayments').where('date', '>=', fromDate).where('date', '<=', toDate)),
     ]);
@@ -1578,6 +1664,7 @@ async function apiGetHistoryByPeriod(fromDate, toDate) {
       purchases: purSnap.docs.map(d => d.data()),
       returns: retSnap.docs.map(d => d.data()),
       expenses: expSnap.docs.map(d => d.data()),
+      incomes: incomeSnap.docs.map(d => d.data()),
       payments: paySnap.docs.map(d => d.data()),
       supplierPayments: supPaySnap.docs.map(d => d.data()),
     };
@@ -1590,7 +1677,7 @@ async function apiGetHistoryByPeriod(fromDate, toDate) {
 async function apiResetAllData() {
   if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
   try {
-    const collections = ['medicines', 'inventory', 'customers', 'suppliers', 'sales', 'purchases', 'returns', 'expenses', 'payments', 'supplierPayments', 'openingEntries', 'chamber_visits'];
+    const collections = ['medicines', 'inventory', 'customers', 'suppliers', 'sales', 'purchases', 'returns', 'expenses', 'incomes', 'payments', 'supplierPayments', 'openingEntries', 'chamber_visits'];
     for (const colName of collections) {
       const snap = await userCol(colName).get();
       const docs = snap.docs;

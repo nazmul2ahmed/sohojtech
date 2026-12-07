@@ -36,6 +36,7 @@ const APP_STATE = {
   sales: [],
   purchases: [],
   expenses: [],
+  incomes: [],
   payments: [],   // T_Payments শিটের সমতুল্য — বাকি আদায়ের রেকর্ড
   supplierPayments: [], // সরবরাহকারী পাওনা পরিশোধের রেকর্ড
   pendingSales: [],       // অফলাইনে queue করা বিক্রয় (শুধু sync-badge-এর জন্য রেফারেন্স)

@@ -1,5 +1,8 @@
 'use strict';
 
+let ledgerIncomeEditingId = null;
+let ledgerExpenseEditingId = null;
+
 // ════════════════════════════════════════════════════════════
 // ACCOUNTS / LEDGER MODULE
 // এটা একটা সরল লেনদেন-লগ, rigorous P&L নয় (সেটা Dashboard-এ)।
@@ -27,10 +30,16 @@ function renderAccountsModule() {
           <button onclick="setLedgerTab('income')" id="lt-income" class="btn btn-sm"></button>
           <button onclick="setLedgerTab('expense')" id="lt-expense" class="btn btn-sm"></button>
         </div>
-        <button onclick="toggleExpenseForm()" class="btn btn-primary btn-sm">
-          <i class="fa-solid fa-plus"></i> নতুন খরচ যোগ
-        </button>
+        <div class="flex gap-2">
+          <button onclick="toggleIncomeForm()" class="btn btn-success btn-sm">
+            <i class="fa-solid fa-plus"></i> অন্যান্য আয়
+          </button>
+          <button onclick="toggleExpenseForm()" class="btn btn-primary btn-sm">
+            <i class="fa-solid fa-plus"></i> নতুন খরচ
+          </button>
+        </div>
       </div>
+      <div id="income-form-box" class="hidden mt-4 pt-4 border-t border-slate-200 dark:border-slate-700"></div>
       <div id="expense-form-box" class="hidden mt-4 pt-4 border-t border-slate-200 dark:border-slate-700"></div>
     </div>
 
@@ -93,8 +102,21 @@ function buildLedgerEntries(dateStr) {
     entries.push({ type: 'income', category: 'বাকি আদায়', desc: p.customerName + (p.note ? ' — ' + p.note : ''), amount: p.amount, deletable: false });
   });
 
+  (APP_STATE.incomes || []).filter(i => i.date === dateStr).forEach(i => {
+    entries.push({
+      type: 'income',
+      category: `অন্যান্য/Manual আয় — ${i.category}`,
+      desc: i.description,
+      amount: i.amount,
+      deletable: true,
+      editable: true,
+      kind: 'income',
+      refId: i.id,
+    });
+  });
+
   APP_STATE.expenses.filter(e => e.date === dateStr).forEach(e => {
-    entries.push({ type: 'expense', category: e.category, desc: e.description, amount: e.amount, deletable: true, refId: e.id });
+    entries.push({ type: 'expense', category: e.category, desc: e.description, amount: e.amount, deletable: true, editable: true, kind: 'expense', refId: e.id });
   });
 
   APP_STATE.purchases.filter(p => p.date === dateStr).forEach(p => {
@@ -166,7 +188,10 @@ function renderLedgerTable() {
             <td class="px-4 py-2.5 text-slate-600 dark:text-slate-300">${esc(e.category)}</td>
             <td class="px-4 py-2.5 text-slate-500 text-xs">${esc(e.desc)}</td>
             <td class="px-4 py-2.5 text-right font-mono font-bold ${e.type === 'income' ? 'text-emerald-600' : e.type === 'expense' ? 'text-red-600' : 'text-slate-400'}">৳${fmt(e.amount)}</td>
-            <td class="px-4 py-2.5 text-center">${e.deletable ? `<button onclick="deleteExpenseEntry('${e.refId}')" class="text-slate-400 hover:text-red-500"><i class="fa-solid fa-trash text-xs"></i></button>` : '<span class="text-slate-300 text-xs">—</span>'}</td>
+            <td class="px-4 py-2.5 text-center">
+              ${e.editable ? `<button onclick="${e.kind === 'income' ? `editManualIncome('${e.refId}')` : `editExpenseEntry('${e.refId}')`}" class="text-brand hover:underline text-xs mr-2"><i class="fa-solid fa-pen mr-1"></i>এডিট</button>` : ''}
+              ${e.deletable ? `<button onclick="${e.kind === 'income' ? `deleteManualIncome('${e.refId}')` : `deleteExpenseEntry('${e.refId}')`}" class="text-slate-400 hover:text-red-500 text-xs"><i class="fa-solid fa-trash mr-1"></i>মুছুন</button>` : (!e.editable ? '<span class="text-slate-300 text-xs">—</span>' : '')}
+            </td>
           </tr>`).join('')}
       </tbody>
     </table>
@@ -182,30 +207,38 @@ function ledgerBadge(type) {
 // ────────────────────────────────────────────────────────────
 // ADD EXPENSE FORM
 // ────────────────────────────────────────────────────────────
-function toggleExpenseForm() {
+function toggleExpenseForm(expenseId) {
   const box = document.getElementById('expense-form-box');
+  if (expenseId) ledgerExpenseEditingId = expenseId;
   const isOpen = !box.classList.contains('hidden');
-  if (isOpen) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  if (isOpen && !expenseId) { box.classList.add('hidden'); box.innerHTML = ''; ledgerExpenseEditingId = null; return; }
+  const editing = expenseId ? APP_STATE.expenses.find(e => e.id === expenseId) : null;
+  if (expenseId && !editing) return;
   box.classList.remove('hidden');
   box.innerHTML = `
     <div id="exp-form-error" class="hidden bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 text-xs rounded-lg px-3 py-2 mb-3"></div>
+    ${editing ? '<div class="text-xs font-semibold text-amber-700 mb-2">খরচ এডিট মোড — এই পরিবর্তন ক্যাশ ব্যালেন্সে সমন্বয় করবে</div>' : ''}
     <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
       <div class="md:col-span-2">
         <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">বিবরণ</label>
-        <input type="text" id="exp-desc" placeholder="যেমন: বিদ্যুৎ বিল" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+        <input type="text" id="exp-desc" value="${esc(editing?.description || '')}" placeholder="যেমন: বিদ্যুৎ বিল" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
       </div>
       <div>
         <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">ক্যাটাগরি</label>
         <select id="exp-cat" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
-          <option>ইউটিলিটি</option><option>বেতন</option><option>ভাড়া</option><option>পরিবহন</option><option>রক্ষণাবেক্ষণ</option><option>অন্যান্য</option>
+          ${['ইউটিলিটি','বেতন','ভাড়া','পরিবহন','রক্ষণাবেক্ষণ','অন্যান্য'].map(cat => `<option ${editing?.category === cat ? 'selected' : ''}>${cat}</option>`).join('')}
         </select>
       </div>
       <div>
         <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">পরিমাণ (৳)</label>
-        <input type="number" id="exp-amt" min="0.01" step="0.01" placeholder="০.০০" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+        <input type="number" id="exp-amt" value="${editing?.amount || ''}" min="0.01" step="0.01" placeholder="০.০০" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
       </div>
+      ${editing ? `<div><label class="block text-xs font-semibold text-slate-500 uppercase mb-1">তারিখ</label><input type="date" id="exp-date" value="${esc(editing.date || todayStr())}" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>` : ''}
     </div>
-    <button onclick="submitExpenseEntry()" class="btn btn-primary mt-3">খরচ যোগ করুন</button>`;
+    <div class="flex gap-2 mt-3">
+      <button onclick="submitExpenseEntry()" class="btn btn-primary">${editing ? 'পরিবর্তন সেভ' : 'খরচ যোগ করুন'}</button>
+      ${editing ? '<button onclick="cancelLedgerExpenseEdit()" class="btn btn-secondary">বাতিল</button>' : ''}
+    </div>`;
   document.getElementById('exp-desc').focus();
 }
 
@@ -220,17 +253,30 @@ async function submitExpenseEntry() {
   if (!desc) return showErr('বিবরণ দিন।');
   if (amount <= 0) return showErr('সঠিক পরিমাণ দিন।');
 
-  const exp = { id: 'EXP-' + Date.now(), date: APP_STATE.ledgerDate, description: desc, amount, category: cat };
+  const isEdit = !!ledgerExpenseEditingId;
+  const exp = {
+    id: isEdit ? ledgerExpenseEditingId : 'EXP-' + Date.now(),
+    date: isEdit ? (document.getElementById('exp-date')?.value || APP_STATE.ledgerDate) : APP_STATE.ledgerDate,
+    description: desc,
+    amount,
+    category: cat,
+  };
   try {
-    const res = await apiAddExpense(exp);
+    const res = isEdit ? await apiUpdateExpense(exp) : await apiAddExpense(exp);
     if (!res.success) return showErr(res.message);
 
-    if (res.queued) {
-      toast(res.message, 'w');
-      refreshSyncBadge();
+    if (isEdit) {
+      APP_STATE.expenses = APP_STATE.expenses.map(e => e.id === exp.id ? { ...e, ...exp } : e);
+      ledgerExpenseEditingId = null;
+      toast('খরচ আপডেট হয়েছে।', 's');
     } else {
-      APP_STATE.expenses.push(exp);
-      toast('খরচ যোগ হয়েছে।', 's');
+      if (res.queued) {
+        toast(res.message, 'w');
+        refreshSyncBadge();
+      } else {
+        APP_STATE.expenses.push(exp);
+        toast('খরচ যোগ হয়েছে।', 's');
+      }
     }
 
     toggleExpenseForm();
@@ -248,4 +294,120 @@ async function deleteExpenseEntry(expId) {
     toast('খরচ মুছে ফেলা হয়েছে।', 's');
     renderLedgerTable();
   } catch (err) { showFatalError('খরচ মুছতে সমস্যা:\n' + humanizeError(err), err); }
+}
+
+function editExpenseEntry(expenseId) {
+  if (guardReadOnly()) return;
+  toggleExpenseForm(expenseId);
+  document.getElementById('expense-form-box')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function cancelLedgerExpenseEdit() {
+  ledgerExpenseEditingId = null;
+  toggleExpenseForm();
+  renderLedgerTable();
+}
+
+function toggleIncomeForm(incomeId) {
+  const box = document.getElementById('income-form-box');
+  if (incomeId) ledgerIncomeEditingId = incomeId;
+  const isOpen = !box.classList.contains('hidden');
+  if (isOpen && !incomeId) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    ledgerIncomeEditingId = null;
+    return;
+  }
+  const editing = incomeId ? (APP_STATE.incomes || []).find(i => i.id === incomeId) : null;
+  if (incomeId && !editing) return;
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div id="income-form-error" class="hidden bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 text-xs rounded-lg px-3 py-2 mb-3"></div>
+    ${editing ? '<div class="text-xs font-semibold text-amber-700 mb-2">অন্যান্য আয় এডিট — ক্যাশ ব্যালেন্সের পার্থক্য সমন্বয় হবে</div>' : '<div class="text-xs text-slate-500 mb-3">এটি কেবল অন্যান্য/Manual আয়। POS বিক্রয় বা চেম্বার ভিজিট ফি এখানে যোগ করবেন না।</div>'}
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">তারিখ</label>
+        <input type="date" id="income-date" value="${esc(editing?.date || APP_STATE.ledgerDate)}" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">ক্যাটাগরি</label>
+        <input type="text" id="income-category" maxlength="80" value="${esc(editing?.category || '')}" placeholder="যেমন: সেবা / ভাড়া" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+      </div>
+      <div class="md:col-span-2">
+        <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">বিবরণ</label>
+        <input type="text" id="income-description" maxlength="300" value="${esc(editing?.description || '')}" placeholder="কিসের অন্যান্য আয়" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 uppercase mb-1">পরিমাণ (৳)</label>
+        <input type="number" id="income-amount" min="0.01" step="0.01" value="${editing?.amount || ''}" placeholder="০.০০" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+      </div>
+    </div>
+    <div class="flex gap-2 mt-3">
+      <button onclick="submitManualIncome()" class="btn btn-success">${editing ? 'পরিবর্তন সেভ' : 'অন্যান্য আয় যোগ করুন'}</button>
+      ${editing ? '<button onclick="cancelLedgerIncomeEdit()" class="btn btn-secondary">বাতিল</button>' : ''}
+    </div>`;
+  document.getElementById(incomeId ? 'income-description' : 'income-category')?.focus();
+}
+
+async function submitManualIncome() {
+  if (guardReadOnly()) return;
+  const errEl = document.getElementById('income-form-error');
+  const showErr = msg => { errEl.textContent = msg; errEl.classList.remove('hidden'); };
+  errEl.classList.add('hidden');
+  const date = document.getElementById('income-date').value;
+  const category = document.getElementById('income-category').value.trim();
+  const description = document.getElementById('income-description').value.trim();
+  const amount = round2(parseFloat(document.getElementById('income-amount').value) || 0);
+  if (!date) return showErr('তারিখ নির্বাচন করুন।');
+  if (!category) return showErr('ক্যাটাগরি লিখুন।');
+  if (!description) return showErr('বিবরণ লিখুন।');
+  if (amount <= 0) return showErr('সঠিক পরিমাণ লিখুন।');
+
+  const isEdit = !!ledgerIncomeEditingId;
+  const income = {
+    id: isEdit ? ledgerIncomeEditingId : 'INC-' + Date.now(),
+    date,
+    category,
+    description,
+    amount,
+    createdByUid: APP_STATE.currentUser?.uid || '',
+    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+  };
+  const res = isEdit ? await apiUpdateIncome(income) : await apiAddIncome(income);
+  if (!res.success) return showErr(res.message);
+
+  APP_STATE.incomes = APP_STATE.incomes || [];
+  if (isEdit) {
+    APP_STATE.incomes = APP_STATE.incomes.map(i => i.id === income.id ? { ...i, date, category, description, amount } : i);
+  } else {
+    APP_STATE.incomes.push({ id: income.id, date, category, description, amount });
+  }
+  ledgerIncomeEditingId = null;
+  const box = document.getElementById('income-form-box');
+  box.classList.add('hidden');
+  box.innerHTML = '';
+  toast(isEdit ? 'অন্যান্য আয় আপডেট হয়েছে।' : 'অন্যান্য আয় যোগ হয়েছে।', 's');
+  renderLedgerTable();
+}
+
+function editManualIncome(incomeId) {
+  if (guardReadOnly()) return;
+  toggleIncomeForm(incomeId);
+  document.getElementById('income-form-box')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function cancelLedgerIncomeEdit() {
+  ledgerIncomeEditingId = null;
+  toggleIncomeForm();
+  renderLedgerTable();
+}
+
+async function deleteManualIncome(incomeId) {
+  if (guardReadOnly()) return;
+  if (!confirm('এই অন্যান্য আয়ের এন্ট্রি মুছবেন?')) return;
+  const res = await apiDeleteIncome(incomeId);
+  if (!res.success) return toast(res.message, 'w');
+  APP_STATE.incomes = (APP_STATE.incomes || []).filter(i => i.id !== incomeId);
+  toast('অন্যান্য আয় মুছে ফেলা হয়েছে।', 's');
+  renderLedgerTable();
 }
