@@ -11,6 +11,9 @@ let chamberVisitData = { date: '', dayVisits: [], followups: [], recent: [] };
 let chamberEditingVisitId = null;
 let chamberManagerCanEditFee = false;
 let chamberPrescriptionDraft = [];
+let chamberPatientSearch = '';
+let chamberPatientFilter = 'all';
+let chamberSelectedPatientKey = '';
 
 const CHAMBER_CATEGORIES = ['Ortho', 'General', 'Procedure', 'HomeCare'];
 const CHAMBER_NOTE_CHIPS = {
@@ -158,6 +161,23 @@ function renderChamberModule() {
         </div>
       </section>
     </div>
+    <section class="mt-4 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200">
+            <i class="fa-solid fa-user-injured text-brand mr-1"></i> রোগী ব্যবস্থাপনা
+          </h3>
+          <p class="text-[11px] text-slate-400 mt-1">লোড থাকা ভিজিট ও গ্রাহক ডেটা ব্যবহার — অতিরিক্ত সার্চ নেই</p>
+        </div>
+        <input id="chamber-patient-search" type="search" value="${esc(chamberPatientSearch)}" oninput="setChamberPatientSearch(this.value)" placeholder="নাম বা ফোন দিয়ে রোগী খুঁজুন"
+          class="w-full sm:w-64 px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+      </div>
+      <div id="chamber-patient-filters" class="flex flex-wrap gap-1 mb-3"></div>
+      <div class="grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-3">
+        <div id="chamber-patient-list" class="max-h-[520px] overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-lg"></div>
+        <div id="chamber-patient-profile" class="border border-slate-200 dark:border-slate-700 rounded-lg p-4 min-h-[220px]"></div>
+      </div>
+    </section>
   `;
 
   renderChamberNoteChips();
@@ -165,6 +185,7 @@ function renderChamberModule() {
   renderChamberPrescriptionList();
   loadChamberPermissions();
   renderChamberVisitLists();
+  renderChamberPatientManagement();
 }
 
 function normalizeChamberPhone(value) {
@@ -612,6 +633,195 @@ function onChamberSummaryDateChange(value) {
   renderChamberVisitLists();
 }
 
+function normalizePatientIdentity(value) {
+  return normalizeChamberPhone(value).replace(/\D/g, '');
+}
+
+function chamberPatientKey(visit) {
+  const phone = normalizePatientIdentity(visit?.phone);
+  if (phone) return `phone:${phone}`;
+  const name = String(visit?.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return name ? `name:${name}` : '';
+}
+
+function buildChamberPatientGroups() {
+  const visitsByKey = new Map();
+  const seenVisitIds = new Set();
+  const visitSources = [
+    ...(chamberVisitData.dayVisits || []),
+    ...(chamberVisitData.followups || []),
+    ...(chamberVisitData.recent || []),
+  ];
+  visitSources.forEach(visit => {
+    if (!visit) return;
+    const visitId = visit.id || `${visit.phone || ''}|${visit.date || ''}|${visit.name || ''}`;
+    if (seenVisitIds.has(visitId)) return;
+    seenVisitIds.add(visitId);
+    const key = chamberPatientKey(visit);
+    if (!key) return;
+    if (!visitsByKey.has(key)) visitsByKey.set(key, []);
+    visitsByKey.get(key).push(visit);
+  });
+
+  return [...visitsByKey.entries()].map(([key, visits]) => {
+    const sortedVisits = visits.slice().sort((a, b) => chamberVisitTime(b) - chamberVisitTime(a));
+    const latest = sortedVisits[0] || {};
+    const phone = normalizePatientIdentity(latest.phone);
+    const customer = (APP_STATE.customers || []).find(c =>
+      normalizePatientIdentity(c.phone) === phone ||
+      (!phone && String(c.name || '').trim().toLowerCase() === String(latest.name || '').trim().toLowerCase())
+    );
+    const followup = sortedVisits.find(visit => visit.followUpDate);
+    return {
+      key,
+      name: latest.name || customer?.name || 'নাম নেই',
+      phone: latest.phone || customer?.phone || '',
+      address: customer?.address || '',
+      due: Number(customer?.due) || 0,
+      visits: sortedVisits,
+      latest,
+      followup,
+    };
+  }).sort((a, b) => chamberVisitTime(b.latest) - chamberVisitTime(a.latest));
+}
+
+function setChamberPatientSearch(value) {
+  chamberPatientSearch = String(value || '').trim();
+  renderChamberPatientManagement();
+}
+
+function selectChamberPatient(patientKey) {
+  chamberSelectedPatientKey = String(patientKey || '');
+  renderChamberPatientManagement();
+}
+
+function canViewChamberFee() {
+  if (!APP_STATE.isStaffMember) return true;
+  if (APP_STATE.staffRole === 'manager') return true;
+  return false;
+}
+
+function renderChamberPatientProfile(patient) {
+  const profileEl = document.getElementById('chamber-patient-profile');
+  if (!profileEl) return;
+  if (!patient) {
+    profileEl.innerHTML = '<div class="text-xs text-slate-400 text-center py-12">রোগী নির্বাচন করুন।</div>';
+    return;
+  }
+
+  const domainLabel = visit => chamberServiceDomain(visit) === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার';
+  const timeline = patient.visits.slice().sort((a, b) => chamberVisitTime(a) - chamberVisitTime(b)).reverse();
+  profileEl.innerHTML = `
+    <div class="flex flex-wrap justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-3 mb-3">
+      <div>
+        <h4 class="font-bold text-slate-800 dark:text-white">${esc(patient.name)}</h4>
+        <div class="text-xs text-slate-400">${esc(patient.phone || 'ফোন নেই')}${patient.address ? ' · ' + esc(patient.address) : ''}</div>
+      </div>
+      ${patient.due > 0 ? `<span class="text-xs font-semibold text-red-600 bg-red-50 dark:bg-red-900/20 px-2 py-1 rounded-full h-fit">বাকি ৳${fmt(patient.due)}</span>` : ''}
+    </div>
+    ${timeline.length ? timeline.map(visit => {
+      const prescription = Array.isArray(visit.prescriptionItems) ? visit.prescriptionItems : [];
+      const visitId = esc(visit.id || '');
+      const feeBlock = canViewChamberFee() && Number(visit.fee) > 0 ? ` · ফি ৳${fmt(visit.fee)}` : '';
+      return `<div class="border-b border-slate-100 dark:border-slate-700/60 py-3 last:border-0">
+        <div class="flex flex-wrap justify-between gap-2">
+          <div class="text-xs font-semibold text-slate-700 dark:text-slate-200">${esc(visit.date || '')} · ${esc(domainLabel(visit))} · ${esc(visit.category || '')}${feeBlock}</div>
+          ${visit.followUpDate ? `<span class="text-[10px] text-emerald-600">ফলো-আপ: ${esc(visit.followUpDate)}</span>` : ''}
+        </div>
+        ${visit.note ? `<div class="text-xs text-slate-500 mt-1">${esc(visit.note)}</div>` : ''}
+        ${prescription.length ? `
+          <div class="mt-2 rounded-lg bg-slate-50 dark:bg-slate-900/30 px-3 py-2">
+            <div class="text-[10px] font-semibold text-slate-500 mb-1">প্রেসক্রিপশন (${prescription.length})</div>
+            ${prescription.map(item => `<div class="text-xs text-slate-600 dark:text-slate-300 py-0.5">• ${esc(item.name || '')}${item.dosage ? ' · ' + esc(item.dosage) : ''}${item.frequency ? ' · ' + esc(item.frequency) : ''}${item.duration ? ' · ' + esc(item.duration) : ''}${item.instruction ? ' · ' + esc(item.instruction) : ''}</div>`).join('')}
+            <div class="flex flex-wrap gap-3 mt-2">
+              ${visitId ? `<button type="button" onclick="printChamberPrescription('${visitId}')" class="text-slate-500 text-[11px] font-semibold"><i class="fa-solid fa-print mr-1"></i>প্রিন্ট</button>` : ''}
+              ${visitId && canManagePrescriptions() ? `<button type="button" onclick="reusePatientVisitPrescription('${visitId}')" class="text-brand text-[11px] font-semibold"><i class="fa-solid fa-copy mr-1"></i>প্রেসক্রিপশন পুনঃব্যবহার</button>` : ''}
+            </div>
+          </div>` : '<div class="text-[10px] text-slate-400 mt-1">প্রেসক্রিপশন নেই</div>'}
+      </div>`;
+    }).join('') : '<div class="text-xs text-slate-400 text-center py-8">কোনো ভিজিট ইতিহাস নেই।</div>'}`;
+}
+
+function reusePatientVisitPrescription(visitId) {
+  if (!canManagePrescriptions()) return;
+  const visits = [
+    ...(chamberVisitData.dayVisits || []),
+    ...(chamberVisitData.followups || []),
+    ...(chamberVisitData.recent || []),
+  ];
+  const visit = visits.find(v => v.id === visitId);
+  if (!visit || !Array.isArray(visit.prescriptionItems)) return toast('পূর্বের প্রেসক্রিপশন পাওয়া যায়নি।', 'w');
+  const reused = visit.prescriptionItems.map(item => ({
+    ...item,
+    id: 'RX-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+  }));
+  chamberPrescriptionDraft = chamberPrescriptionDraft.concat(reused).slice(0, 60);
+  renderChamberPrescriptionList();
+  toast('রোগীর পূর্বের প্রেসক্রিপশন ড্রাফটে যোগ হয়েছে।', 's');
+  document.getElementById('chamber-note')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function setChamberPatientFilter(filter) {
+  chamberPatientFilter = ['all', 'chamber', 'home_service', 'followup'].includes(filter) ? filter : 'all';
+  renderChamberPatientManagement();
+}
+
+function renderChamberPatientManagement() {
+  const listEl = document.getElementById('chamber-patient-list');
+  const profileEl = document.getElementById('chamber-patient-profile');
+  const filterEl = document.getElementById('chamber-patient-filters');
+  if (!listEl || !profileEl || !filterEl) return;
+
+  const filterOptions = [
+    { id: 'all', label: 'সব রোগী' },
+    { id: 'chamber', label: 'চেম্বার' },
+    { id: 'home_service', label: 'হোম সার্ভিস' },
+    { id: 'followup', label: 'ফলো-আপ' },
+  ];
+  filterEl.innerHTML = filterOptions.map(option => `
+    <button type="button" onclick="setChamberPatientFilter('${option.id}')"
+      class="px-2.5 py-1 text-[10px] rounded-full border ${chamberPatientFilter === option.id ? 'bg-brand/10 border-brand text-brand' : 'border-slate-200 dark:border-slate-600 text-slate-500'}">${option.label}</button>`).join('');
+
+  const query = chamberPatientSearch.toLowerCase();
+  let patients = buildChamberPatientGroups();
+  patients = patients.filter(patient => {
+    const matchesSearch = !query
+      || patient.name.toLowerCase().includes(query)
+      || patient.phone.toLowerCase().includes(query);
+    if (!matchesSearch) return false;
+    if (chamberPatientFilter === 'chamber') return patient.visits.some(visit => chamberServiceDomain(visit) === 'chamber');
+    if (chamberPatientFilter === 'home_service') return patient.visits.some(visit => chamberServiceDomain(visit) === 'home_service');
+    if (chamberPatientFilter === 'followup') return patient.visits.some(visit => !!visit.followUpDate);
+    return true;
+  });
+
+  if (chamberSelectedPatientKey && !patients.some(patient => patient.key === chamberSelectedPatientKey)) {
+    chamberSelectedPatientKey = '';
+  }
+  if (!chamberSelectedPatientKey && patients.length) chamberSelectedPatientKey = patients[0].key;
+
+  listEl.innerHTML = patients.length ? patients.map(patient => {
+    const latestDomain = chamberServiceDomain(patient.latest);
+    const domainLabel = latestDomain === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার';
+    const hasFollowup = patient.visits.some(visit => !!visit.followUpDate);
+    return `<button type="button" onclick="selectChamberPatient('${esc(patient.key)}')"
+      class="w-full text-left px-3 py-3 border-b border-slate-100 dark:border-slate-700/60 ${patient.key === chamberSelectedPatientKey ? 'bg-brand/5' : 'hover:bg-slate-50 dark:hover:bg-slate-700/30'}">
+      <div class="flex justify-between gap-2">
+        <span class="text-sm font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(patient.name)}</span>
+        <span class="text-[10px] text-slate-400 whitespace-nowrap">${esc(patient.latest.date || '')}</span>
+      </div>
+      <div class="text-[10px] text-slate-400 mt-1">${esc(patient.phone)} · ${patient.visits.length} ভিজিট</div>
+      <div class="flex gap-1 mt-1">
+        <span class="px-1.5 py-0.5 rounded-full text-[9px] ${latestDomain === 'home_service' ? 'bg-orange-50 text-orange-600' : 'bg-brand/10 text-brand'}">${domainLabel} · ${esc(patient.latest.category || '')}</span>
+        ${hasFollowup ? '<span class="px-1.5 py-0.5 rounded-full text-[9px] bg-emerald-50 text-emerald-600">ফলো-আপ</span>' : ''}
+      </div>
+    </button>`;
+  }).join('') : '<div class="text-xs text-slate-400 text-center py-8">কোনো রোগী পাওয়া যায়নি।</div>';
+
+  const patient = patients.find(p => p.key === chamberSelectedPatientKey);
+  renderChamberPatientProfile(patient);
+}
+
 function setChamberVisitFilter(listType, domain) {
   if (listType === 'followup') chamberFollowupFilter = domain;
   else chamberRecentFilter = domain;
@@ -897,6 +1107,7 @@ async function renderChamberVisitLists() {
       recent: recentSnapshot.docs.map(doc => doc.data()),
     };
     renderChamberVisitData();
+    renderChamberPatientManagement();
   } catch (err) {
     if (requestId !== chamberListRequest) return;
     const message = 'ভিজিট তালিকা লোড করতে সমস্যা: ' + humanizeError(err);
