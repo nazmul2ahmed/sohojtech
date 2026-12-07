@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'sohojtech-shell-v48'; 
+const CACHE_NAME = 'sohojtech-shell-v49';
 const NETWORK_TIMEOUT_MS = 3000;
 
 // ══════════════════════════════════════════════════════════
@@ -16,6 +16,7 @@ const PRECACHE_URLS = [
   './js/modules/onboarding.js', './js/modules/tour.js', './js/draft-store.js',
   './js/modules/dashboard.js', './js/modules/reorder-list.js', './js/modules/pos.js', './js/modules/purchase.js',
   './js/modules/returns.js', './js/modules/opening.js', './js/modules/inventory.js',
+  './js/modules/chamber.js',
   './js/modules/medicine.js', './js/modules/customers.js', './js/modules/suppliers.js',
   './js/modules/accounts.js', './js/modules/settings.js', './js/modules/admin.js',
   './js/modules/ads.js', './js/staff.js',

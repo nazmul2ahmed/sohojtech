@@ -1,0 +1,266 @@
+'use strict';
+
+let chamberLookupTimer = null;
+let chamberLookupRequest = 0;
+let chamberSaving = false;
+
+const CHAMBER_CATEGORIES = ['Ortho', 'General', 'Procedure', 'HomeCare'];
+const CHAMBER_NOTE_CHIPS = [
+  'Ortho Follow-up', 'Dressing', 'Stitch/Stapler Removal',
+  'Cannula/Saline', 'Catheter/NG', 'Physio Referral',
+];
+
+function renderChamberModule() {
+  const container = document.getElementById('chamber-content');
+  if (!container) return;
+
+  container.innerHTML = `
+    <div id="chamber-error" class="hidden bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 text-sm rounded-lg px-3 py-2 mb-3"></div>
+    <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
+      <section class="xl:col-span-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5">
+        <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-4">
+          <i class="fa-solid fa-notes-medical text-brand mr-1"></i> দ্রুত ভিজিট এন্ট্রি
+        </h3>
+        <p class="text-[11px] text-slate-400 -mt-3 mb-3">Talukdar Chikitsaloy · Chamber, Ortho, Procedure &amp; HomeCare</p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">ফোন *</label>
+            <input id="chamber-phone" type="tel" autocomplete="tel" inputmode="tel" oninput="onChamberPhoneInput(this.value)"
+              placeholder="ফোন নম্বর লিখুন"
+              class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-brand"/>
+            <div id="chamber-phone-hint" class="text-[11px] text-slate-400 mt-1 min-h-4"></div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">নাম *</label>
+            <input id="chamber-name" type="text" autocomplete="name" placeholder="রোগীর নাম"
+              class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">বয়স</label>
+            <input id="chamber-age" type="number" min="0" step="1" inputmode="numeric" placeholder="বছর"
+              class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">ক্যাটাগরি</label>
+            <select id="chamber-category"
+              class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
+              <option value="Ortho">Ortho</option>
+              <option value="General">General</option>
+              <option value="Procedure">Procedure</option>
+              <option value="HomeCare">HomeCare</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-500 mb-1">দ্রুত নোট</label>
+            <div class="flex flex-wrap gap-1.5 mb-2">
+              ${CHAMBER_NOTE_CHIPS.map(chip => `<button type="button" onclick="appendChamberNote('${esc(chip)}')" class="px-2 py-1 text-[11px] rounded-full border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:border-brand hover:text-brand">${esc(chip)}</button>`).join('')}
+            </div>
+            <textarea id="chamber-note" rows="2" maxlength="1000" placeholder="সংক্ষিপ্ত নোট (ঐচ্ছিক)"
+              class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"></textarea>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">ফলো-আপ তারিখ</label>
+            <input id="chamber-followup" type="date"
+              class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">ফি (৳)</label>
+            <input id="chamber-fee" type="number" min="0" step="0.01" inputmode="decimal" placeholder="০"
+              class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-4">
+          <button type="button" id="chamber-save-btn" onclick="saveChamberVisit(false)" class="btn btn-primary btn-block">
+            <i class="fa-solid fa-floppy-disk mr-1"></i> ভিজিট সেভ
+          </button>
+          <button type="button" id="chamber-send-btn" onclick="saveChamberVisit(true)" class="btn btn-brand-outline btn-block">
+            <i class="fa-solid fa-cash-register mr-1"></i> সেভ করে ফার্মেসিতে পাঠান
+          </button>
+        </div>
+      </section>
+
+      <section class="space-y-4">
+        <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
+          <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2">
+            <i class="fa-solid fa-calendar-check text-brand mr-1"></i> আজকের ফলো-আপ / কেয়ার
+          </h3>
+          <div id="chamber-followups" class="space-y-2 text-sm text-slate-500">লোড হচ্ছে...</div>
+        </div>
+        <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
+          <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2">
+            <i class="fa-solid fa-clock-rotate-left text-brand mr-1"></i> সাম্প্রতিক ভিজিট
+          </h3>
+          <div id="chamber-recent" class="space-y-2 text-sm text-slate-500">লোড হচ্ছে...</div>
+        </div>
+      </section>
+    </div>
+  `;
+
+  renderChamberVisitLists();
+}
+
+function normalizeChamberPhone(value) {
+  return String(value || '').trim().replace(/[^\d+]/g, '');
+}
+
+function onChamberPhoneInput(value) {
+  clearTimeout(chamberLookupTimer);
+  const phone = normalizeChamberPhone(value);
+  const hint = document.getElementById('chamber-phone-hint');
+  if (phone.replace(/\D/g, '').length < 5) {
+    if (hint) hint.textContent = '';
+    return;
+  }
+  if (hint) hint.textContent = 'আগের ভিজিট খোঁজা হচ্ছে...';
+  chamberLookupTimer = setTimeout(() => lookupChamberPhone(phone), 300);
+}
+
+async function lookupChamberPhone(phone) {
+  const requestId = ++chamberLookupRequest;
+  try {
+    const snapshot = await userCol('chamber_visits').where('phone', '==', phone).get();
+    if (requestId !== chamberLookupRequest || normalizeChamberPhone(document.getElementById('chamber-phone')?.value) !== phone) return;
+    const visits = snapshot.docs.map(doc => doc.data()).sort((a, b) => chamberVisitTime(b) - chamberVisitTime(a));
+    const latest = visits.slice(0, 3);
+    const newest = latest[0];
+    if (newest) {
+      document.getElementById('chamber-name').value = newest.name || '';
+      document.getElementById('chamber-age').value = newest.age || '';
+    }
+    const hint = document.getElementById('chamber-phone-hint');
+    if (hint) hint.textContent = latest.length ? `${latest.length}টি সাম্প্রতিক ভিজিট পাওয়া গেছে` : 'নতুন রোগী';
+  } catch (err) {
+    if (requestId === chamberLookupRequest) showChamberError('আগের ভিজিট খুঁজতে সমস্যা: ' + humanizeError(err));
+  }
+}
+
+function chamberVisitTime(visit) {
+  if (visit.createdAt && typeof visit.createdAt.toDate === 'function') return visit.createdAt.toDate().getTime();
+  return Date.parse(visit.date || '') || 0;
+}
+
+function appendChamberNote(text) {
+  const field = document.getElementById('chamber-note');
+  if (!field) return;
+  field.value = field.value.trim() ? `${field.value.trim()}, ${text}` : text;
+  field.focus();
+}
+
+async function saveChamberVisit(sendToPos) {
+  if (chamberSaving || guardReadOnly()) return;
+  hideEl('chamber-error');
+  if (!navigator.onLine) return showChamberError('ভিজিট সেভ করতে ইন্টারনেট সংযোগ প্রয়োজন।');
+
+  const phone = normalizeChamberPhone(document.getElementById('chamber-phone').value);
+  const name = document.getElementById('chamber-name').value.trim();
+  const ageText = document.getElementById('chamber-age').value.trim();
+  const age = ageText ? Number(ageText) : 0;
+  const category = document.getElementById('chamber-category').value;
+  const note = document.getElementById('chamber-note').value.trim();
+  const followUpDate = document.getElementById('chamber-followup').value;
+  const feeText = document.getElementById('chamber-fee').value.trim();
+  const fee = feeText ? Number(feeText) : 0;
+
+  if (phone.replace(/\D/g, '').length < 5) return showChamberError('সঠিক ফোন নম্বর লিখুন।');
+  if (phone.length > 24) return showChamberError('ফোন নম্বর ২৪ অক্ষরের মধ্যে লিখুন।');
+  if (!name || name.length > 120) return showChamberError('রোগীর নাম লিখুন (সর্বোচ্চ ১২০ অক্ষর)।');
+  if (!Number.isFinite(age) || age < 0) return showChamberError('বয়স সঠিকভাবে লিখুন।');
+  if (!CHAMBER_CATEGORIES.includes(category)) return showChamberError('ক্যাটাগরি নির্বাচন সঠিক নয়।');
+  if (!Number.isFinite(fee) || fee < 0) return showChamberError('ফি সঠিকভাবে লিখুন।');
+
+  chamberSaving = true;
+  ['chamber-save-btn', 'chamber-send-btn'].forEach(id => {
+    const button = document.getElementById(id);
+    if (button) button.disabled = true;
+  });
+  try {
+    const visitRef = userCol('chamber_visits').doc();
+    const visit = {
+      id: visitRef.id,
+      date: todayStr(),
+      phone,
+      name,
+      age,
+      category,
+      note,
+      followUpDate,
+      fee: round2(fee),
+      createdByUid: APP_STATE.currentUser.uid,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    };
+    await visitRef.set(visit);
+
+    document.getElementById('chamber-note').value = '';
+    document.getElementById('chamber-followup').value = '';
+    toast('ভিজিট সেভ হয়েছে।', 's');
+    await renderChamberVisitLists();
+
+    if (sendToPos) {
+      APP_STATE.posItems.push({
+        isService: true,
+        serviceCategory: category,
+        visitId: visit.id,
+        medId: '',
+        name: `${category} ফি — ${name}`,
+        qty: 1,
+        price: visit.fee,
+        costPrice: 0,
+        discountPct: 0,
+        discountAmt: 0,
+      });
+      goTab('pos');
+    }
+  } catch (err) {
+    showChamberError('ভিজিট সেভ করতে সমস্যা: ' + humanizeError(err));
+  } finally {
+    chamberSaving = false;
+    ['chamber-save-btn', 'chamber-send-btn'].forEach(id => {
+      const button = document.getElementById(id);
+      if (button) button.disabled = false;
+    });
+  }
+}
+
+async function renderChamberVisitLists() {
+  const followupsEl = document.getElementById('chamber-followups');
+  const recentEl = document.getElementById('chamber-recent');
+  if (!followupsEl || !recentEl) return;
+  try {
+    const visits = userCol('chamber_visits');
+    const [followupSnapshot, recentSnapshot] = await Promise.all([
+      visits.where('followUpDate', '==', todayStr()).get(),
+      visits.orderBy('createdAt', 'desc').limit(8).get(),
+    ]);
+    const followups = followupSnapshot.docs.map(doc => doc.data()).sort((a, b) => chamberVisitTime(a) - chamberVisitTime(b));
+    const recent = recentSnapshot.docs.map(doc => doc.data());
+    followupsEl.innerHTML = followups.length
+      ? followups.map(visit => renderChamberVisitRow(visit, true)).join('')
+      : '<div class="text-xs text-slate-400 py-2">আজ কোনো ফলো-আপ নেই।</div>';
+    recentEl.innerHTML = recent.length
+      ? recent.map(visit => renderChamberVisitRow(visit, false)).join('')
+      : '<div class="text-xs text-slate-400 py-2">কোনো ভিজিট নেই।</div>';
+  } catch (err) {
+    const message = 'ভিজিট তালিকা লোড করতে সমস্যা: ' + humanizeError(err);
+    followupsEl.textContent = message;
+    recentEl.textContent = message;
+  }
+}
+
+function renderChamberVisitRow(visit, isFollowup) {
+  const dateLabel = isFollowup ? visit.followUpDate : visit.date;
+  return `<div class="border-b border-slate-100 dark:border-slate-700/60 pb-2 last:border-0">
+    <div class="flex justify-between gap-2">
+      <span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(visit.name || '')}</span>
+      <span class="text-[11px] text-slate-400 whitespace-nowrap">${esc(dateLabel)}</span>
+    </div>
+    <div class="text-[11px] text-slate-500 dark:text-slate-400">${esc(visit.phone || '')} · ${esc(visit.category || '')}${visit.fee ? ` · ৳${fmt(visit.fee)}` : ''}</div>
+    ${visit.note ? `<div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(visit.note)}</div>` : ''}
+  </div>`;
+}
+
+function showChamberError(message) {
+  const error = document.getElementById('chamber-error');
+  if (!error) return toast(message, 'e');
+  error.textContent = message;
+  error.classList.remove('hidden');
+}

@@ -188,7 +188,7 @@ function renderPOSItems() {
 
   container.innerHTML = APP_STATE.posItems.map((item, i) => {
     const currentMed = APP_STATE.inventory.find(m => m.medId === item.medId);
-    const displayVal = currentMed ? buildMedDisplayText(currentMed) : '';
+    const displayVal = item.isService ? item.name : currentMed ? buildMedDisplayText(currentMed) : '';
     const gross = round2((item.qty || 0) * (item.price || 0));
     const discountRow = `
       <div class="col-span-12 flex flex-wrap items-end gap-2 mt-1 pt-2 border-t border-dashed border-slate-200 dark:border-slate-600">
@@ -213,8 +213,8 @@ function renderPOSItems() {
       </button>
       <div class="grid grid-cols-12 gap-2">
         <div class="col-span-12 md:col-span-5">
-          <label class="block text-[11px] text-slate-400 mb-1">ওষুধ <span class="text-red-500">*</span></label>
-          <input type="text" id="pos-med-input-${i}" list="pos-med-list-${i}" value="${esc(displayVal)}"
+          <label class="block text-[11px] text-slate-400 mb-1">${item.isService ? 'সেবা' : 'ওষুধ'} ${item.isService ? '' : '<span class="text-red-500">*</span>'}</label>
+          <input type="text" id="pos-med-input-${i}" list="pos-med-list-${i}" value="${esc(displayVal)}" ${item.isService ? 'readonly' : ''}
             placeholder="— স্ক্যান করুন বা টাইপ করুন —" autocomplete="off"
             onchange="onPOSMedicineChange(${i})"
             onkeydown="onPOSMedicineKeydown(event, ${i})"
@@ -489,13 +489,13 @@ async function submitPOSSale() {
   if (guardReadOnly()) return;
   hideEl('pos-error');
   const custId = sdGetValue('sd-pos-customer');
-  const validItems = APP_STATE.posItems.filter(i => i.medId && i.qty > 0);
+  const validItems = APP_STATE.posItems.filter(i => i.qty > 0 && (i.isService || i.medId));
 
   if (!custId) return showPOSError('গ্রাহক নির্বাচন করুন।');
   if (!validItems.length) return showPOSError('কমপক্ষে একটি ওষুধ যোগ করুন।');
 
   const requestedByMed = new Map();
-  for (const item of validItems) {
+  for (const item of validItems.filter(i => !i.isService)) {
     const request = requestedByMed.get(item.medId) || { qty: 0, name: item.name };
     request.qty += item.qty;
     requestedByMed.set(item.medId, request);
@@ -561,7 +561,7 @@ async function submitPOSSale() {
       refreshSyncBadge();
       openReceiptModal('sale', sale);
     } else {
-      finalItems.forEach(item => deductStockFEFO(item.medId, item.qty));
+      finalItems.filter(item => !item.isService).forEach(item => deductStockFEFO(item.medId, item.qty));
       if (customer) applyCustomerDueChange(custId, due, cashPaid);
       APP_STATE.sales.push(sale);
       toast(res.message, 's');
@@ -668,7 +668,7 @@ async function deleteSaleConfirm(invoiceNo) {
     const res = await apiDeleteSale(sale);
     if (!res.success) return toast(res.message, 'w');
     // ✅ সংশোধন: item.consumedBatches পাস করা হচ্ছে — সঠিক ব্যাচে স্টক ফেরত
-    sale.items.forEach(item => restockItem(item.medId, item.qty, item.costPrice, item.consumedBatches));
+    sale.items.filter(item => !item.isService).forEach(item => restockItem(item.medId, item.qty, item.costPrice, item.consumedBatches));
     if (sale.customerId !== 'WALK_IN') {
       applyCustomerDueChange(sale.customerId, -sale.due, -sale.cashPaid);
     }

@@ -151,7 +151,7 @@ async function attemptSync(entry) {
 // এখন প্রতিটা টাইপের নিজস্ব ফাংশন — getSyncTypeRegistry()-এর applyFn হিসেবে bound
 function applySyncedSale(entry) {
   const sale = entry.payload;
-  sale.items.forEach(item => deductStockFEFO(item.medId, item.qty));
+  sale.items.filter(item => !item.isService).forEach(item => deductStockFEFO(item.medId, item.qty));
   if (sale.customerId !== 'WALK_IN') applyCustomerDueChange(sale.customerId, sale.due, sale.cashPaid);
   APP_STATE.sales.push(sale);
   APP_STATE.pendingSales = (APP_STATE.pendingSales || []).filter(s => s.invoiceNo !== sale.invoiceNo);

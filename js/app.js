@@ -246,6 +246,12 @@ function renderTabPanels() {
         <div id="pos-content"></div>
       </div>`;
     }
+    if (item.id === 'chamber') {
+      return `<div id="tab-chamber" class="tab-panel hidden tab-enter">
+        <div class="mb-5"><h2 class="text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2"><i class="fa-solid ${item.icon} text-brand"></i> ${esc(item.label)}</h2></div>
+        <div id="chamber-content"></div>
+      </div>`;
+    }
     // ৩. অ্যানালিটিক্স (Analytics) ট্যাব
     if (item.id === 'analytics') {
       return `<div id="tab-analytics" class="tab-panel hidden tab-enter">
@@ -429,6 +435,7 @@ function goTab(tabId, opts = {}) {
   try {
     if (tabId === 'dashboard') { setText('dash-date', formatTodayBn()); renderDashboardModule(); }
     if (tabId === 'pos') { renderPOSModule(); }
+    if (tabId === 'chamber') { renderChamberModule(); }
     if (tabId === 'analytics') { renderAnalyticsModule(); }
     if (tabId === 'purchase') { renderPurchaseModule(); }
     if (tabId === 'returns') { renderReturnsModule(); }

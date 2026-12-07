@@ -552,7 +552,7 @@ async function apiSubmitSale(sale, opts = {}) {
 
   try {
     const itemsByMedId = new Map();
-    for (const item of sale.items) {
+    for (const item of sale.items.filter(item => !item.isService)) {
       let group = itemsByMedId.get(item.medId);
       if (!group) {
         group = { medId: item.medId, qty: 0, items: [] };
@@ -663,7 +663,8 @@ async function apiSubmitSale(sale, opts = {}) {
 async function apiDeleteSale(sale) {
   if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
   try {
-    const uniqueMedIds = [...new Set(sale.items.map(i => i.medId))];
+    const medicineItems = sale.items.filter(item => !item.isService);
+    const uniqueMedIds = [...new Set(medicineItems.map(i => i.medId))];
     const invRefs = uniqueMedIds.map(id => userCol('inventory').doc(id));
     const hasCustomer = sale.customerId && sale.customerId !== 'WALK_IN';
     const custRef = hasCustomer ? userCol('customers').doc(sale.customerId) : null;
@@ -677,7 +678,7 @@ async function apiDeleteSale(sale) {
       const invMap = {};
       uniqueMedIds.forEach((id, i) => { invMap[id] = { ref: invRefs[i], data: invDocs[i].exists ? { ...invDocs[i].data() } : null, medId: id }; });
 
-      sale.items.forEach(item => {
+      medicineItems.forEach(item => {
         const e = invMap[item.medId]; if (!e.data) return;
         // ✅ ফিক্স: batches[0]-এ ঢালার বদলে item.consumedBatches অনুযায়ী
         // ঠিক সেই ব্যাচেই স্টক ফেরত — batch-wise expiry/cost integrity বজায় থাকে
@@ -1538,7 +1539,7 @@ async function apiGetHistoryByPeriod(fromDate, toDate) {
 async function apiResetAllData() {
   if (!navigator.onLine) return { success: false, message: OFFLINE_MSG };
   try {
-    const collections = ['medicines', 'inventory', 'customers', 'suppliers', 'sales', 'purchases', 'returns', 'expenses', 'payments', 'supplierPayments', 'openingEntries'];
+    const collections = ['medicines', 'inventory', 'customers', 'suppliers', 'sales', 'purchases', 'returns', 'expenses', 'payments', 'supplierPayments', 'openingEntries', 'chamber_visits'];
     for (const colName of collections) {
       const snap = await userCol(colName).get();
       const docs = snap.docs;

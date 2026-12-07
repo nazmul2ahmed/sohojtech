@@ -365,6 +365,37 @@ service cloud.firestore {
           && resource.data.createdByUid == request.auth.uid);
     }
 
+    match /users/{uid}/chamber_visits/{visitId} {
+      allow read: if isTenantMember(uid);
+      allow create: if canWrite(uid, ['manager', 'cashier'])
+        && request.resource.data.keys().hasOnly([
+          'id', 'date', 'phone', 'name', 'age', 'category', 'note',
+          'followUpDate', 'fee', 'createdByUid', 'createdAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'id', 'date', 'phone', 'name', 'age', 'category', 'note',
+          'followUpDate', 'fee', 'createdByUid', 'createdAt'
+        ])
+        && request.resource.data.id == visitId
+        && isStr(request.resource.data, 'date')
+        && isStr(request.resource.data, 'phone')
+        && request.resource.data.phone.size() >= 5
+        && request.resource.data.phone.size() <= 24
+        && isStr(request.resource.data, 'name')
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 120
+        && isNonNegNum(request.resource.data, 'age')
+        && request.resource.data.category in ['Ortho', 'General', 'Procedure', 'HomeCare']
+        && isStr(request.resource.data, 'note')
+        && request.resource.data.note.size() <= 1000
+        && isStr(request.resource.data, 'followUpDate')
+        && isNonNegNum(request.resource.data, 'fee')
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.createdAt is timestamp;
+      allow update: if false;
+      allow delete: if canWrite(uid, ['manager']);
+    }
+
     match /users/{uid}/purchases/{purId} {
       allow read: if isTenantMember(uid);
       allow create: if canWrite(uid, ['manager', 'cashier'])

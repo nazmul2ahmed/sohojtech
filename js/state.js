@@ -77,6 +77,7 @@ const NAV_CONFIG = [
     items: [
       { id: 'dashboard', label: 'ড্যাশবোর্ড', icon: 'fa-gauge-high' },
       { id: 'pos',       label: 'বিক্রয় (POS)', icon: 'fa-cash-register' },
+      { id: 'chamber',   label: 'চেম্বার ও কেয়ার', icon: 'fa-user-doctor' },
       { id: 'analytics', label: 'সেলস অ্যানালিটিক্স', icon: 'fa-chart-line' },
     ],
   },
