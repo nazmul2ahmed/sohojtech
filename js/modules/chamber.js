@@ -2,20 +2,45 @@
 
 let chamberLookupTimer = null;
 let chamberLookupRequest = 0;
+let chamberListRequest = 0;
 let chamberSaving = false;
+let chamberSelectedDate = '';
+let chamberFollowupFilter = 'all';
+let chamberRecentFilter = 'all';
+let chamberVisitData = { date: '', dayVisits: [], followups: [], recent: [] };
 
 const CHAMBER_CATEGORIES = ['Ortho', 'General', 'Procedure', 'HomeCare'];
-const CHAMBER_NOTE_CHIPS = [
-  'Ortho Follow-up', 'Dressing', 'Stitch/Stapler Removal',
-  'Cannula/Saline', 'Catheter/NG', 'Physio Referral',
-];
+const CHAMBER_NOTE_CHIPS = {
+  chamber: ['Ortho Follow-up', 'General Review', 'Procedure', 'Physio Referral'],
+  home_service: ['Saline', 'Cannulation', 'Wound Dressing', 'Stitch/Stapler Removal', 'Catheter/NG Tube', 'Diabetic Foot Care'],
+};
+
+function chamberServiceDomain(visit) {
+  return visit.serviceDomain || (visit.category === 'HomeCare' ? 'home_service' : 'chamber');
+}
 
 function renderChamberModule() {
   const container = document.getElementById('chamber-content');
   if (!container) return;
+  chamberSelectedDate = chamberSelectedDate || todayStr();
 
   container.innerHTML = `
     <div id="chamber-error" class="hidden bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 text-sm rounded-lg px-3 py-2 mb-3"></div>
+    <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mb-4">
+      <label class="block text-xs font-semibold text-slate-500 mb-1">সামারি / ফলো-আপের তারিখ</label>
+      <input id="chamber-summary-date" type="date" value="${esc(chamberSelectedDate)}" onchange="onChamberSummaryDateChange(this.value)"
+        class="px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
+        <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2">চেম্বার সামারি</h3>
+        <div id="chamber-summary" class="text-xs text-slate-500 dark:text-slate-400">লোড হচ্ছে...</div>
+      </div>
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
+        <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2">হোম সার্ভিস সামারি</h3>
+        <div id="home-service-summary" class="text-xs text-slate-500 dark:text-slate-400">লোড হচ্ছে...</div>
+      </div>
+    </div>
     <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
       <section class="xl:col-span-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5">
         <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-4">
@@ -23,6 +48,14 @@ function renderChamberModule() {
         </h3>
         <p class="text-[11px] text-slate-400 -mt-3 mb-3">Talukdar Chikitsaloy · Chamber, Ortho, Procedure &amp; HomeCare</p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-500 mb-1">সেবার ধরন</label>
+            <select id="chamber-service-domain" onchange="onChamberServiceDomainChange(this.value)"
+              class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
+              <option value="chamber">চেম্বার</option>
+              <option value="home_service">হোম সার্ভিস</option>
+            </select>
+          </div>
           <div>
             <label class="block text-xs font-semibold text-slate-500 mb-1">ফোন *</label>
             <input id="chamber-phone" type="tel" autocomplete="tel" inputmode="tel" oninput="onChamberPhoneInput(this.value)"
@@ -34,6 +67,7 @@ function renderChamberModule() {
             <label class="block text-xs font-semibold text-slate-500 mb-1">নাম *</label>
             <input id="chamber-name" type="text" autocomplete="name" placeholder="রোগীর নাম"
               class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+            <div id="chamber-address-reference" class="text-[11px] text-slate-400 mt-1 min-h-4"></div>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-500 mb-1">বয়স</label>
@@ -52,11 +86,15 @@ function renderChamberModule() {
           </div>
           <div class="sm:col-span-2">
             <label class="block text-xs font-semibold text-slate-500 mb-1">দ্রুত নোট</label>
-            <div class="flex flex-wrap gap-1.5 mb-2">
-              ${CHAMBER_NOTE_CHIPS.map(chip => `<button type="button" onclick="appendChamberNote('${esc(chip)}')" class="px-2 py-1 text-[11px] rounded-full border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:border-brand hover:text-brand">${esc(chip)}</button>`).join('')}
-            </div>
+            <div id="chamber-note-chips" class="flex flex-wrap gap-1.5 mb-2"></div>
             <textarea id="chamber-note" rows="2" maxlength="1000" placeholder="সংক্ষিপ্ত নোট (ঐচ্ছিক)"
               class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"></textarea>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-500 mb-1">ওষুধ রেফারেন্স (শুধু দেখুন / নোটে যোগ করুন)</label>
+            <input id="chamber-medicine-search" type="search" oninput="renderChamberMedicineReferences(this.value)" placeholder="Brand / Generic / Strength খুঁজুন"
+              class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+            <div id="chamber-medicine-results" class="mt-2 space-y-1"></div>
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-500 mb-1">ফলো-আপ তারিখ</label>
@@ -82,20 +120,24 @@ function renderChamberModule() {
       <section class="space-y-4">
         <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
           <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2">
-            <i class="fa-solid fa-calendar-check text-brand mr-1"></i> আজকের ফলো-আপ / কেয়ার
+            <i class="fa-solid fa-calendar-check text-brand mr-1"></i> ফলো-আপ / কেয়ার
           </h3>
+          <div id="chamber-followup-filters" class="flex flex-wrap gap-1 mb-2"></div>
           <div id="chamber-followups" class="space-y-2 text-sm text-slate-500">লোড হচ্ছে...</div>
         </div>
         <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
           <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2">
             <i class="fa-solid fa-clock-rotate-left text-brand mr-1"></i> সাম্প্রতিক ভিজিট
           </h3>
+          <div id="chamber-recent-filters" class="flex flex-wrap gap-1 mb-2"></div>
           <div id="chamber-recent" class="space-y-2 text-sm text-slate-500">লোড হচ্ছে...</div>
         </div>
       </section>
     </div>
   `;
 
+  renderChamberNoteChips();
+  renderChamberMedicineReferences('');
   renderChamberVisitLists();
 }
 
@@ -118,17 +160,26 @@ function onChamberPhoneInput(value) {
 async function lookupChamberPhone(phone) {
   const requestId = ++chamberLookupRequest;
   try {
-    const snapshot = await userCol('chamber_visits').where('phone', '==', phone).get();
+    const snapshot = await userCol('chamber_visits').where('phone', '==', phone).limit(10).get();
     if (requestId !== chamberLookupRequest || normalizeChamberPhone(document.getElementById('chamber-phone')?.value) !== phone) return;
     const visits = snapshot.docs.map(doc => doc.data()).sort((a, b) => chamberVisitTime(b) - chamberVisitTime(a));
     const latest = visits.slice(0, 3);
     const newest = latest[0];
+    const customer = APP_STATE.customers.find(c => normalizeChamberPhone(c.phone).replace(/\D/g, '') === phone.replace(/\D/g, ''));
     if (newest) {
       document.getElementById('chamber-name').value = newest.name || '';
       document.getElementById('chamber-age').value = newest.age || '';
+    } else if (customer) {
+      document.getElementById('chamber-name').value = customer.name || '';
+      document.getElementById('chamber-age').value = '';
+    } else {
+      document.getElementById('chamber-name').value = '';
+      document.getElementById('chamber-age').value = '';
     }
+    const addressEl = document.getElementById('chamber-address-reference');
+    if (addressEl) addressEl.textContent = customer?.address ? `ঠিকানা (রেফারেন্স): ${customer.address}` : '';
     const hint = document.getElementById('chamber-phone-hint');
-    if (hint) hint.textContent = latest.length ? `${latest.length}টি সাম্প্রতিক ভিজিট পাওয়া গেছে` : 'নতুন রোগী';
+    if (hint) hint.textContent = latest.length ? `${latest.length}টি সাম্প্রতিক ভিজিট পাওয়া গেছে` : customer ? 'গ্রাহক তালিকা থেকে মিলেছে' : 'নতুন রোগী';
   } catch (err) {
     if (requestId === chamberLookupRequest) showChamberError('আগের ভিজিট খুঁজতে সমস্যা: ' + humanizeError(err));
   }
@@ -142,8 +193,88 @@ function chamberVisitTime(visit) {
 function appendChamberNote(text) {
   const field = document.getElementById('chamber-note');
   if (!field) return;
-  field.value = field.value.trim() ? `${field.value.trim()}, ${text}` : text;
+  const next = field.value.trim() ? `${field.value.trim()}, ${text}` : text;
+  if (next.length > 1000) return showChamberError('নোট সর্বোচ্চ ১০০০ অক্ষর হতে পারবে।');
+  field.value = next;
   field.focus();
+}
+
+function renderChamberNoteChips() {
+  const domain = document.getElementById('chamber-service-domain')?.value || 'chamber';
+  const container = document.getElementById('chamber-note-chips');
+  if (!container) return;
+  container.innerHTML = CHAMBER_NOTE_CHIPS[domain]
+    .map(chip => `<button type="button" onclick="appendChamberNote('${esc(chip)}')" class="px-2 py-1 text-[11px] rounded-full border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:border-brand hover:text-brand">${esc(chip)}</button>`)
+    .join('');
+}
+
+function onChamberServiceDomainChange(domain) {
+  const category = document.getElementById('chamber-category');
+  if (category && domain === 'home_service') category.value = 'HomeCare';
+  else if (category && category.value === 'HomeCare') category.value = 'General';
+  renderChamberNoteChips();
+}
+
+function renderChamberMedicineReferences(query) {
+  const container = document.getElementById('chamber-medicine-results');
+  if (!container) return;
+  const term = String(query || '').trim().toLowerCase();
+  if (!term) {
+    container.innerHTML = '';
+    return;
+  }
+  const matches = APP_STATE.medicines
+    .filter(m => `${m.brand || ''} ${m.generic || ''} ${m.doseForm || ''} ${m.strength || ''}`.toLowerCase().includes(term))
+    .slice(0, 8)
+    .map(m => {
+      const inv = APP_STATE.inventory.find(row => row.medId === m.id);
+      return {
+        id: m.id,
+        label: `${m.brand || ''} ${m.doseForm || ''} ${m.strength || ''}`.trim(),
+        generic: m.generic || '',
+        totalStock: inv?.totalStock || 0,
+        sellPrice: inv?.sellPrice || 0,
+      };
+    });
+  if (!matches.length) {
+    container.innerHTML = '<div class="text-xs text-slate-400 py-1">কোনো ওষুধ মেলেনি।</div>';
+    return;
+  }
+  container.innerHTML = matches.map((m, index) => `
+    <div class="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700/60 py-1.5">
+      <div class="min-w-0">
+        <div class="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(m.label)}</div>
+        <div class="text-[11px] text-slate-400">${esc(m.generic)} · স্টক ${m.totalStock} · ৳${fmt(m.sellPrice)}</div>
+      </div>
+      <button type="button" data-medicine-index="${index}" class="text-brand text-[11px] font-semibold whitespace-nowrap">নোটে যোগ</button>
+    </div>`).join('');
+  container.querySelectorAll('[data-medicine-index]').forEach(button => {
+    button.addEventListener('click', () => appendChamberNote(matches[Number(button.dataset.medicineIndex)].label));
+  });
+}
+
+function onChamberSummaryDateChange(value) {
+  chamberSelectedDate = value || todayStr();
+  renderChamberVisitLists();
+}
+
+function setChamberVisitFilter(listType, domain) {
+  if (listType === 'followup') chamberFollowupFilter = domain;
+  else chamberRecentFilter = domain;
+  renderChamberVisitData();
+}
+
+function renderChamberFilterPills(containerId, listType, activeDomain) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  const options = [
+    { id: 'all', label: 'সব' },
+    { id: 'chamber', label: 'চেম্বার' },
+    { id: 'home_service', label: 'হোম সার্ভিস' },
+  ];
+  container.innerHTML = options.map(option => `
+    <button type="button" onclick="setChamberVisitFilter('${listType}', '${option.id}')"
+      class="px-2 py-1 text-[10px] rounded-full border ${activeDomain === option.id ? 'bg-brand/10 border-brand text-brand' : 'border-slate-200 dark:border-slate-600 text-slate-500'}">${option.label}</button>`).join('');
 }
 
 async function saveChamberVisit(sendToPos) {
@@ -155,6 +286,7 @@ async function saveChamberVisit(sendToPos) {
   const name = document.getElementById('chamber-name').value.trim();
   const ageText = document.getElementById('chamber-age').value.trim();
   const age = ageText ? Number(ageText) : 0;
+  const serviceDomain = document.getElementById('chamber-service-domain').value;
   const category = document.getElementById('chamber-category').value;
   const note = document.getElementById('chamber-note').value.trim();
   const followUpDate = document.getElementById('chamber-followup').value;
@@ -165,6 +297,7 @@ async function saveChamberVisit(sendToPos) {
   if (phone.length > 24) return showChamberError('ফোন নম্বর ২৪ অক্ষরের মধ্যে লিখুন।');
   if (!name || name.length > 120) return showChamberError('রোগীর নাম লিখুন (সর্বোচ্চ ১২০ অক্ষর)।');
   if (!Number.isFinite(age) || age < 0) return showChamberError('বয়স সঠিকভাবে লিখুন।');
+  if (!['chamber', 'home_service'].includes(serviceDomain)) return showChamberError('সেবার ধরন সঠিক নয়।');
   if (!CHAMBER_CATEGORIES.includes(category)) return showChamberError('ক্যাটাগরি নির্বাচন সঠিক নয়।');
   if (!Number.isFinite(fee) || fee < 0) return showChamberError('ফি সঠিকভাবে লিখুন।');
 
@@ -181,6 +314,7 @@ async function saveChamberVisit(sendToPos) {
       phone,
       name,
       age,
+      serviceDomain,
       category,
       note,
       followUpDate,
@@ -199,6 +333,7 @@ async function saveChamberVisit(sendToPos) {
       APP_STATE.posItems.push({
         isService: true,
         serviceCategory: category,
+        serviceDomain,
         visitId: visit.id,
         medId: '',
         name: `${category} ফি — ${name}`,
@@ -225,35 +360,76 @@ async function renderChamberVisitLists() {
   const followupsEl = document.getElementById('chamber-followups');
   const recentEl = document.getElementById('chamber-recent');
   if (!followupsEl || !recentEl) return;
+  const requestId = ++chamberListRequest;
   try {
     const visits = userCol('chamber_visits');
-    const [followupSnapshot, recentSnapshot] = await Promise.all([
-      visits.where('followUpDate', '==', todayStr()).get(),
+    const selectedDate = chamberSelectedDate || todayStr();
+    const [daySnapshot, followupSnapshot, recentSnapshot] = await Promise.all([
+      visits.where('date', '==', selectedDate).get(),
+      visits.where('followUpDate', '==', selectedDate).get(),
       visits.orderBy('createdAt', 'desc').limit(8).get(),
     ]);
-    const followups = followupSnapshot.docs.map(doc => doc.data()).sort((a, b) => chamberVisitTime(a) - chamberVisitTime(b));
-    const recent = recentSnapshot.docs.map(doc => doc.data());
-    followupsEl.innerHTML = followups.length
-      ? followups.map(visit => renderChamberVisitRow(visit, true)).join('')
-      : '<div class="text-xs text-slate-400 py-2">আজ কোনো ফলো-আপ নেই।</div>';
-    recentEl.innerHTML = recent.length
-      ? recent.map(visit => renderChamberVisitRow(visit, false)).join('')
-      : '<div class="text-xs text-slate-400 py-2">কোনো ভিজিট নেই।</div>';
+    if (requestId !== chamberListRequest || selectedDate !== chamberSelectedDate) return;
+    chamberVisitData = {
+      date: selectedDate,
+      dayVisits: daySnapshot.docs.map(doc => doc.data()),
+      followups: followupSnapshot.docs.map(doc => doc.data()),
+      recent: recentSnapshot.docs.map(doc => doc.data()),
+    };
+    renderChamberVisitData();
   } catch (err) {
+    if (requestId !== chamberListRequest) return;
     const message = 'ভিজিট তালিকা লোড করতে সমস্যা: ' + humanizeError(err);
     followupsEl.textContent = message;
     recentEl.textContent = message;
+    const chamberSummary = document.getElementById('chamber-summary');
+    const homeSummary = document.getElementById('home-service-summary');
+    if (chamberSummary) chamberSummary.textContent = message;
+    if (homeSummary) homeSummary.textContent = message;
   }
+}
+
+function renderChamberVisitData() {
+  const chamberSummary = document.getElementById('chamber-summary');
+  const homeSummary = document.getElementById('home-service-summary');
+  const followupsEl = document.getElementById('chamber-followups');
+  const recentEl = document.getElementById('chamber-recent');
+  if (!chamberSummary || !homeSummary || !followupsEl || !recentEl) return;
+
+  const visitDomain = visit => chamberServiceDomain(visit);
+  const chamberVisits = chamberVisitData.dayVisits.filter(visit => visitDomain(visit) === 'chamber');
+  const homeVisits = chamberVisitData.dayVisits.filter(visit => visitDomain(visit) === 'home_service');
+  const chamberFollowups = chamberVisitData.followups.filter(visit => visitDomain(visit) === 'chamber');
+  const homeFollowups = chamberVisitData.followups.filter(visit => visitDomain(visit) === 'home_service');
+  const totalFee = visits => round2(visits.reduce((sum, visit) => sum + (Number(visit.fee) || 0), 0));
+  chamberSummary.innerHTML = `ভিজিট: <strong>${chamberVisits.length}</strong> · মোট ফি: <strong>৳${fmt(totalFee(chamberVisits))}</strong> · আজকের ফলো-আপ: <strong>${chamberFollowups.length}</strong>`;
+  homeSummary.innerHTML = `হোম সার্ভিস: <strong>${homeVisits.length}</strong> · মোট চার্জ: <strong>৳${fmt(totalFee(homeVisits))}</strong> · আজকের কেয়ার ফলো-আপ: <strong>${homeFollowups.length}</strong>`;
+
+  const followups = chamberVisitData.followups
+    .filter(visit => chamberFollowupFilter === 'all' || visitDomain(visit) === chamberFollowupFilter)
+    .sort((a, b) => chamberVisitTime(a) - chamberVisitTime(b));
+  const recent = chamberVisitData.recent
+    .filter(visit => chamberRecentFilter === 'all' || visitDomain(visit) === chamberRecentFilter);
+
+  renderChamberFilterPills('chamber-followup-filters', 'followup', chamberFollowupFilter);
+  renderChamberFilterPills('chamber-recent-filters', 'recent', chamberRecentFilter);
+  followupsEl.innerHTML = followups.length
+    ? followups.map(visit => renderChamberVisitRow(visit, true)).join('')
+    : '<div class="text-xs text-slate-400 py-2">এই তারিখে কোনো ফলো-আপ নেই।</div>';
+  recentEl.innerHTML = recent.length
+    ? recent.map(visit => renderChamberVisitRow(visit, false)).join('')
+    : '<div class="text-xs text-slate-400 py-2">কোনো সাম্প্রতিক ভিজিট নেই।</div>';
 }
 
 function renderChamberVisitRow(visit, isFollowup) {
   const dateLabel = isFollowup ? visit.followUpDate : visit.date;
+  const domainLabel = chamberServiceDomain(visit) === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার';
   return `<div class="border-b border-slate-100 dark:border-slate-700/60 pb-2 last:border-0">
     <div class="flex justify-between gap-2">
       <span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(visit.name || '')}</span>
       <span class="text-[11px] text-slate-400 whitespace-nowrap">${esc(dateLabel)}</span>
     </div>
-    <div class="text-[11px] text-slate-500 dark:text-slate-400">${esc(visit.phone || '')} · ${esc(visit.category || '')}${visit.fee ? ` · ৳${fmt(visit.fee)}` : ''}</div>
+    <div class="text-[11px] text-slate-500 dark:text-slate-400">${esc(domainLabel)} · ${esc(visit.phone || '')} · ${esc(visit.category || '')}${visit.fee ? ` · ৳${fmt(visit.fee)}` : ''}</div>
     ${visit.note ? `<div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(visit.note)}</div>` : ''}
   </div>`;
 }

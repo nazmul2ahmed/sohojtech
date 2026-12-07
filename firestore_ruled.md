@@ -369,7 +369,7 @@ service cloud.firestore {
       allow read: if isTenantMember(uid);
       allow create: if canWrite(uid, ['manager', 'cashier'])
         && request.resource.data.keys().hasOnly([
-          'id', 'date', 'phone', 'name', 'age', 'category', 'note',
+          'id', 'date', 'phone', 'name', 'age', 'serviceDomain', 'category', 'note',
           'followUpDate', 'fee', 'createdByUid', 'createdAt'
         ])
         && request.resource.data.keys().hasAll([
@@ -385,6 +385,8 @@ service cloud.firestore {
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 120
         && isNonNegNum(request.resource.data, 'age')
+        && (!('serviceDomain' in request.resource.data)
+          || request.resource.data.serviceDomain in ['chamber', 'home_service'])
         && request.resource.data.category in ['Ortho', 'General', 'Procedure', 'HomeCare']
         && isStr(request.resource.data, 'note')
         && request.resource.data.note.size() <= 1000

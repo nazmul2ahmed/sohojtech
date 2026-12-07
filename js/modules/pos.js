@@ -694,12 +694,12 @@ function capturePOSDraftState() {
 }
 
 function savePOSCartAsDraft() {
-  const hasItems = (APP_STATE.posItems || []).some(i => i.medId);
-  if (!hasItems) { toast('কার্টে কোনো ওষুধ নেই — সংরক্ষণ করার কিছু নেই।', 'w'); return; }
+  const hasItems = (APP_STATE.posItems || []).some(i => i.medId || i.isService);
+  if (!hasItems) { toast('কার্টে কোনো আইটেম নেই — সংরক্ষণ করার কিছু নেই।', 'w'); return; }
 
   const custId = APP_STATE.posCustomerId || 'WALK_IN';
   const custName = custId === 'WALK_IN' ? 'নগদ গ্রাহক' : (APP_STATE.customers.find(c => c.id === custId)?.name || custId);
-  const itemCount = APP_STATE.posItems.filter(i => i.medId).length;
+  const itemCount = APP_STATE.posItems.filter(i => i.medId || i.isService).length;
 
   addDraft('pos', `${custName} — ${itemCount} আইটেম`, capturePOSDraftState());
   toast('কার্ট সংরক্ষিত হয়েছে — এখন নতুন বিক্রয় শুরু করতে পারেন।', 's');
@@ -753,7 +753,7 @@ function loadPOSDraft(draftId) {
   const draft = getDrafts('pos').find(d => d.id === draftId);
   if (!draft) return;
 
-  const hasCurrentItems = (APP_STATE.posItems || []).some(i => i.medId);
+  const hasCurrentItems = (APP_STATE.posItems || []).some(i => i.medId || i.isService);
   if (hasCurrentItems && !confirm('বর্তমান কার্টে অসংরক্ষিত আইটেম আছে — ড্রাফট লোড করলে এগুলো হারিয়ে যাবে। চালিয়ে যাবেন? (চাইলে আগে "কার্ট সংরক্ষণ করুন" চেপে নিজে সেভ করে নিন)')) return;
 
   removeDraft('pos', draftId); // ✅ লোড করলে সেই ড্রাফট consume হয়ে যায় (আবার resave করলে নতুন এন্ট্রি হবে)
