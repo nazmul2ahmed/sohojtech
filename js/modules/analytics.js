@@ -109,6 +109,93 @@ function addDaysStr(dateStr, delta) {
   return d.toISOString().split('T')[0];
 }
 
+function buildAnalyticsStockHealth(inventory, sales, from, to) {
+  const safeArray = value => Array.isArray(value) ? value : [];
+  const fromTime = Date.parse(`${from}T00:00:00Z`);
+  const toTime = Date.parse(`${to}T00:00:00Z`);
+  const windowDays = Number.isFinite(fromTime) && Number.isFinite(toTime)
+    ? Math.max(1, Math.floor((toTime - fromTime) / 86400000) + 1)
+    : 1;
+  const salesByMedicine = new Map();
+
+  safeArray(sales).forEach(sale => {
+    if (!sale || !sale.date) return;
+    const inWindow = sale.date >= from && sale.date <= to;
+    safeArray(sale.items).forEach(item => {
+      if (!item || item.isService === true || !item.medId) return;
+      const qty = Number(item.qty);
+      if (!Number.isFinite(qty) || qty <= 0) return;
+
+      const summary = salesByMedicine.get(item.medId) || { soldQty: 0, lastSoldDate: '' };
+      if (inWindow) summary.soldQty += qty;
+      if (sale.date > summary.lastSoldDate) summary.lastSoldDate = sale.date;
+      salesByMedicine.set(item.medId, summary);
+    });
+  });
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return safeArray(inventory).filter(inv => inv && inv.medId && Number(inv.totalStock) > 0).map(inv => {
+    const summary = salesByMedicine.get(inv.medId) || { soldQty: 0, lastSoldDate: '' };
+    const stock = Number(inv.totalStock) || 0;
+    const soldQty = summary.soldQty;
+    const velocity = soldQty / windowDays;
+    const expiryDate = inv.nearestExpiry ? parseExpiryDate(inv.nearestExpiry) : null;
+    let daysLeft = null;
+    if (expiryDate && !isNaN(expiryDate.getTime())) {
+      expiryDate.setHours(0, 0, 0, 0);
+      daysLeft = Math.ceil((expiryDate - today) / 86400000);
+    }
+
+    return {
+      ...inv,
+      stock,
+      soldQty,
+      velocity,
+      lastSoldDate: summary.lastSoldDate || 'কখনো বিক্রি হয়নি',
+      daysLeft,
+      isDead: soldQty === 0,
+      isSlow: soldQty > 0 && velocity < stock / windowDays,
+    };
+  });
+}
+
+function setAnalyticsStockFilter(filter) {
+  const allowed = ['all', 'dead', 'slow', 'expiry'];
+  if (!allowed.includes(filter)) {
+    toast('স্টক ফিল্টারটি সঠিক নয়।', 'w');
+    return;
+  }
+  APP_STATE.analyticsStockFilter = filter;
+  renderAnaBody();
+}
+
+function setAnalyticsStockSort(sort) {
+  const allowed = ['cost', 'lastSold', 'velocity'];
+  if (!allowed.includes(sort)) {
+    toast('স্টক সর্টটি সঠিক নয়।', 'w');
+    return;
+  }
+  APP_STATE.analyticsStockSort = sort;
+  renderAnaBody();
+}
+
+function setAnalyticsStockAction(medId, action) {
+  const allowed = ['ডিসকাউন্ট/প্রমোশন', 'রিটার্ন/রিপ্লেস', 'পর্যবেক্ষণ'];
+  if (!medId || !allowed.includes(action)) {
+    toast('স্টক অ্যাকশনটি সঠিক নয়।', 'w');
+    return;
+  }
+  const exists = (APP_STATE.inventory || []).some(inv => inv && inv.medId === medId);
+  if (!exists) {
+    toast('ওষুধটি বর্তমান ইনভেন্টরিতে নেই।', 'w');
+    return;
+  }
+  if (!APP_STATE.analyticsStockActions) APP_STATE.analyticsStockActions = Object.create(null);
+  APP_STATE.analyticsStockActions[medId] = action;
+  renderAnaBody();
+}
+
 function renderAnaBody() {
   const body = document.getElementById('ana-body');
   const from = APP_STATE.anaFrom, to = APP_STATE.anaTo;
@@ -149,7 +236,7 @@ function renderAnaBody() {
 
   const safeArray = value => Array.isArray(value) ? value : [];
   let medicineRevenue = 0, serviceRevenue = 0;
-  const purchaseSupplierMap = {}, manualIncomeMap = {}, expenseCategoryMap = {}, movementMap = {};
+  const purchaseSupplierMap = {}, manualIncomeMap = {}, expenseCategoryMap = {};
   const serviceDomainMap = {}, serviceCategoryMap = {};
 
   sales.forEach(sale => {
@@ -168,9 +255,6 @@ function renderAnaBody() {
         }
       } else {
         medicineRevenue += net;
-      }
-      if (!item.isService && item.medId) {
-        movementMap[item.medId] = (movementMap[item.medId] || 0) + (Number(item.qty) || 0);
       }
     });
   });
@@ -204,10 +288,37 @@ function renderAnaBody() {
   const manualIncomeTotal = round2(manualIncomeList.reduce((sum, [, amount]) => sum + amount, 0));
   const expenseCategoryTotal = round2(expenseCategoryList.reduce((sum, [, amount]) => sum + amount, 0));
   const purchaseSupplierTotal = round2(purchaseSupplierListAll.reduce((sum, [, value]) => sum + value.total, 0));
-  const zeroMovementStock = safeArray(APP_STATE.inventory)
-    .filter(inv => inv && inv.medId && !(movementMap[inv.medId] > 0))
-    .sort((a, b) => (Number(b.costValue) || 0) - (Number(a.costValue) || 0))
-    .slice(0, 10);
+  const stockHealth = buildAnalyticsStockHealth(APP_STATE.inventory, APP_STATE.sales, from, to);
+  const deadStock = stockHealth.filter(inv => inv.isDead);
+  const slowMovingStock = stockHealth.filter(inv => inv.isSlow);
+  const expiryRiskStock = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft <= 60);
+  const blockedCost = items => items.reduce((sum, inv) => sum + (Number(inv.costValue) || 0), 0);
+  const stockFilter = APP_STATE.analyticsStockFilter || 'all';
+  const stockSort = APP_STATE.analyticsStockSort || 'cost';
+  const stockActions = APP_STATE.analyticsStockActions || Object.create(null);
+  const filterOptions = [
+    { value: 'all', label: 'সব' },
+    { value: 'dead', label: 'Dead Stock' },
+    { value: 'slow', label: 'Slow-Moving' },
+    { value: 'expiry', label: 'Expiry ঝুঁকি' },
+  ];
+  const actionOptions = ['ডিসকাউন্ট/প্রমোশন', 'রিটার্ন/রিপ্লেস', 'পর্যবেক্ষণ'];
+  const filteredStock = stockHealth.filter(inv => {
+    if (stockFilter === 'dead') return inv.isDead;
+    if (stockFilter === 'slow') return inv.isSlow;
+    if (stockFilter === 'expiry') return inv.daysLeft !== null && inv.daysLeft <= 60;
+    return true;
+  }).slice().sort((a, b) => {
+    if (stockSort === 'lastSold') {
+      const aDate = a.lastSoldDate === 'কখনো বিক্রি হয়নি' ? '' : a.lastSoldDate;
+      const bDate = b.lastSoldDate === 'কখনো বিক্রি হয়নি' ? '' : b.lastSoldDate;
+      return bDate.localeCompare(aDate) || (Number(b.costValue) || 0) - (Number(a.costValue) || 0);
+    }
+    if (stockSort === 'velocity') {
+      return a.velocity - b.velocity || (Number(b.costValue) || 0) - (Number(a.costValue) || 0);
+    }
+    return (Number(b.costValue) || 0) - (Number(a.costValue) || 0);
+  });
 
   // দৈনিক ট্রেন্ড — from-to রেঞ্জের প্রতিটা দিন (এমনকি বিক্রয় না থাকলেও ০)
   const days = [];
@@ -329,20 +440,97 @@ function renderAnaBody() {
             </div>`).join('') : emptyRow('নির্বাচিত মেয়াদে ক্রয় নেই')}
         </div>
       </div>
-      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
-        <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
-          <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200"><i class="fa-solid fa-hourglass-half text-amber-500 mr-1"></i> Slow / Zero-movement স্টক</h5>
-          <span class="text-xs text-amber-600 font-semibold">${zeroMovementStock.length} টি</span>
-        </div>
-        <div class="max-h-64 overflow-y-auto">
-          ${zeroMovementStock.length ? zeroMovementStock.map(inv => `
-            <div class="px-5 py-2.5 border-b border-slate-100 dark:border-slate-700/50 flex justify-between gap-3 text-sm">
-              <span class="text-slate-700 dark:text-slate-200 truncate">${esc(inv.brand || inv.medId || 'অজানা')} <span class="text-[11px] text-slate-400">${Number(inv.totalStock) || 0} pcs</span></span>
-              <span class="font-mono font-bold text-brand whitespace-nowrap">৳${fmt(inv.costValue || 0)}</span>
-            </div>`).join('') : emptyRow('নির্বাচিত মেয়াদে movement নেই')}
+    </div>
+
+    <section class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mt-4">
+      <div class="flex flex-wrap justify-between items-start gap-2 mb-4">
+        <div>
+          <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200"><i class="fa-solid fa-hourglass-half text-amber-500 mr-1"></i> Dead Stock ও Slow-Moving ব্যবস্থাপনা</h5>
+          <p class="text-[11px] text-slate-400 mt-1">শুধু বর্তমান স্টক থাকা ওষুধ; নির্বাচিত মেয়াদের বিক্রয় ও লোড করা ইতিহাস থেকে হিসাব। Slow-Moving: বিক্রয় আছে, কিন্তু নির্বাচিত মেয়াদে স্টক শেষ হওয়ার গতি কম।</p>
         </div>
       </div>
-    </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+        <div class="rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50/60 dark:bg-red-900/10 px-4 py-3">
+          <div class="text-xs text-red-600 dark:text-red-400">Dead Stock</div>
+          <div class="text-lg font-bold text-slate-800 dark:text-white">${deadStock.length} টি</div>
+          <div class="text-xs text-slate-500">আটকে থাকা Cost ৳${fmtK(blockedCost(deadStock))}</div>
+        </div>
+        <div class="rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-900/10 px-4 py-3">
+          <div class="text-xs text-amber-700 dark:text-amber-400">Slow-Moving</div>
+          <div class="text-lg font-bold text-slate-800 dark:text-white">${slowMovingStock.length} টি</div>
+          <div class="text-xs text-slate-500">আটকে থাকা Cost ৳${fmtK(blockedCost(slowMovingStock))}</div>
+        </div>
+        <div class="rounded-lg border border-orange-200 dark:border-orange-900/50 bg-orange-50/60 dark:bg-orange-900/10 px-4 py-3">
+          <div class="text-xs text-orange-700 dark:text-orange-400">Expiry ঝুঁকি (≤৬০ দিন)</div>
+          <div class="text-lg font-bold text-slate-800 dark:text-white">${expiryRiskStock.length} টি</div>
+          <div class="text-xs text-slate-500">মেয়াদোত্তীর্ণ পণ্যও অন্তর্ভুক্ত</div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div class="flex flex-wrap gap-2" role="group" aria-label="স্টক ফিল্টার">
+          ${filterOptions.map(option => `
+            <button type="button" onclick="setAnalyticsStockFilter('${option.value}')"
+              class="px-3 py-1.5 text-xs rounded-full border ${stockFilter === option.value ? 'bg-brand border-brand text-white' : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300'}">${option.label}</button>`).join('')}
+        </div>
+        <label class="flex items-center gap-2 text-xs text-slate-500">
+          সর্ট
+          <select onchange="setAnalyticsStockSort(this.value)" class="px-2 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+            <option value="cost" ${stockSort === 'cost' ? 'selected' : ''}>আটকে থাকা Cost Value</option>
+            <option value="lastSold" ${stockSort === 'lastSold' ? 'selected' : ''}>সর্বশেষ বিক্রি</option>
+            <option value="velocity" ${stockSort === 'velocity' ? 'selected' : ''}>কম Velocity</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="max-h-[34rem] overflow-auto border border-slate-100 dark:border-slate-700 rounded-lg">
+        <table class="w-full min-w-[980px] text-xs">
+          <thead class="sticky top-0 bg-slate-50 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
+            <tr>
+              <th class="text-left px-3 py-2">ওষুধ</th>
+              <th class="text-right px-3 py-2">স্টক</th>
+              <th class="text-right px-3 py-2">Cost Value</th>
+              <th class="text-right px-3 py-2">বিক্রি / units/day</th>
+              <th class="text-left px-3 py-2">সর্বশেষ বিক্রি</th>
+              <th class="text-left px-3 py-2">Expiry</th>
+              <th class="text-left px-3 py-2">অ্যাকশন</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filteredStock.length ? filteredStock.map(inv => {
+              const suggestedAction = inv.isDead ? 'ডিসকাউন্ট/প্রমোশন' : inv.daysLeft !== null && inv.daysLeft <= 60 ? 'রিটার্ন/রিপ্লেস' : 'পর্যবেক্ষণ';
+              const action = stockActions[inv.medId] || suggestedAction;
+              const expiryLabel = inv.daysLeft === null
+                ? (inv.nearestExpiry ? inv.nearestExpiry : 'মেয়াদ নেই')
+                : inv.daysLeft < 0 ? `মেয়াদোত্তীর্ণ ${Math.abs(inv.daysLeft)} দিন` : `${inv.nearestExpiry} · ${inv.daysLeft} দিন`;
+              const expiryClass = inv.daysLeft !== null && inv.daysLeft <= 60
+                ? 'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400'
+                : 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300';
+              const statusLabel = inv.isDead ? 'Dead Stock' : inv.isSlow ? 'Slow-Moving' : 'চলমান';
+              return `<tr class="border-t border-slate-100 dark:border-slate-700/70">
+                <td class="px-3 py-2">
+                  <div class="font-semibold text-slate-700 dark:text-slate-200">${esc(inv.brand || inv.medId)}</div>
+                  <div class="text-[10px] text-slate-400">${statusLabel}</div>
+                </td>
+                <td class="px-3 py-2 text-right font-mono">${fmt(inv.stock)} pcs</td>
+                <td class="px-3 py-2 text-right font-mono font-semibold">৳${fmt(inv.costValue || 0)}</td>
+                <td class="px-3 py-2 text-right font-mono">${fmt(inv.soldQty)} / ${fmt(inv.velocity)}</td>
+                <td class="px-3 py-2 text-slate-600 dark:text-slate-300">${esc(inv.lastSoldDate)}</td>
+                <td class="px-3 py-2"><span class="inline-flex rounded-full px-2 py-1 ${expiryClass}">${esc(expiryLabel)}</span></td>
+                <td class="px-3 py-2">
+                  <select data-stock-action-med="${esc(inv.medId)}" onchange="setAnalyticsStockAction(this.dataset.stockActionMed, this.value)"
+                    class="max-w-40 px-2 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                    ${actionOptions.map(option => `<option value="${esc(option)}" ${action === option ? 'selected' : ''}>${esc(option)}</option>`).join('')}
+                  </select>
+                </td>
+              </tr>`;
+            }).join('') : `<tr><td colspan="7" class="px-3 py-8 text-center text-slate-400">${emptyRow('এই ফিল্টারে কোনো stocked item নেই')}</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      <p class="text-[10px] text-slate-400 mt-2">অ্যাকশন নির্বাচন শুধু এই সেশনের UI state-এ রাখা হয়; POS, FEFO স্টক বা Firestore-এ কোনো পরিবর্তন হয় না।</p>
+    </section>
   `;
 }
 
