@@ -119,6 +119,35 @@ function parseAnalyticsDateOnly(dateStr) {
     : null;
 }
 
+function getAnalyticsDeadThresholdDays() {
+  const value = Number(APP_STATE.analyticsStockDeadThresholdDays);
+  return [60, 90, 180].includes(value) ? value : 90;
+}
+
+function getAnalyticsExpiryBucket(daysLeft) {
+  if (daysLeft === null || !Number.isFinite(daysLeft)) return null;
+  if (daysLeft <= 0) return 'expired';
+  if (daysLeft <= 30) return '30';
+  if (daysLeft <= 60) return '60';
+  if (daysLeft <= 90) return '90';
+  return null;
+}
+
+function compareAnalyticsLongestUnsold(a, b) {
+  if (a.neverSold !== b.neverSold) return a.neverSold ? -1 : 1;
+  if (!a.neverSold && a.daysSinceLastSold !== b.daysSinceLastSold) {
+    return (b.daysSinceLastSold || 0) - (a.daysSinceLastSold || 0);
+  }
+  return (Number(b.costValue) || 0) - (Number(a.costValue) || 0);
+}
+
+function compareAnalyticsExpiryFirst(a, b) {
+  if (a.daysLeft === null && b.daysLeft === null) return (Number(b.costValue) || 0) - (Number(a.costValue) || 0);
+  if (a.daysLeft === null) return 1;
+  if (b.daysLeft === null) return -1;
+  return a.daysLeft - b.daysLeft || (Number(b.costValue) || 0) - (Number(a.costValue) || 0);
+}
+
 function buildAnalyticsStockHealth(inventory, sales, from, to, purchases = [], medicines = []) {
   const safeArray = value => Array.isArray(value) ? value : [];
   const fromTime = Date.parse(`${from}T00:00:00Z`);
@@ -156,6 +185,7 @@ function buildAnalyticsStockHealth(inventory, sales, from, to, purchases = [], m
   });
 
   const purchaseHistoryLimited = !APP_STATE.olderHistoryLoaded;
+  const deadThresholdDays = getAnalyticsDeadThresholdDays();
   const localToday = new Date();
   localToday.setHours(0, 0, 0, 0);
   return safeArray(inventory).filter(inv => inv && inv.medId && Number(inv.totalStock) > 0).map(inv => {
@@ -194,6 +224,14 @@ function buildAnalyticsStockHealth(inventory, sales, from, to, purchases = [], m
       : Number.isFinite(fallbackReorderLevel) && fallbackReorderLevel >= 0 ? fallbackReorderLevel : 10;
     const reorderTargetStock = Math.max(reorderLevel, Math.ceil(velocity * 33));
     const suggestedReorderQty = velocity > 0 ? Math.max(0, reorderTargetStock - stock) : null;
+    const neverSold = !summary.lastSoldDate;
+    const isExpired = daysLeft !== null && daysLeft <= 0;
+    const isDead = neverSold || daysSinceLastSold !== null && daysSinceLastSold >= deadThresholdDays || isExpired;
+    const stockCoverageDays = velocity > 0 ? stock / velocity : null;
+    const isSlow = !isDead && (
+      daysSinceLastSold !== null && daysSinceLastSold >= 30
+      || stockCoverageDays !== null && stockCoverageDays > 60
+    );
 
     return {
       ...inv,
@@ -201,7 +239,7 @@ function buildAnalyticsStockHealth(inventory, sales, from, to, purchases = [], m
       soldQty,
       velocity,
       lastSoldDate: summary.lastSoldDate || 'কখনো বিক্রি হয়নি',
-      neverSold: !summary.lastSoldDate,
+      neverSold,
       daysSinceLastSold,
       weeksSinceLastSold: daysSinceLastSold === null ? null : Math.floor(daysSinceLastSold / 7),
       monthsSinceLastSold,
@@ -214,19 +252,32 @@ function buildAnalyticsStockHealth(inventory, sales, from, to, purchases = [], m
       reorderTargetStock,
       suggestedReorderQty,
       daysLeft,
-      isDead: soldQty === 0,
-      isSlow: soldQty > 0 && velocity < stock / windowDays,
+      deadThresholdDays,
+      isDead,
+      isSlow,
     };
   });
 }
 
 function setAnalyticsStockFilter(filter) {
-  const allowed = ['all', 'dead', 'slow', 'expiry'];
+  const allowed = ['all', 'dead', 'slow', 'expired', 'expiry30', 'expiry60', 'expiry90', 'longest'];
   if (!allowed.includes(filter)) {
     toast('স্টক ফিল্টারটি সঠিক নয়।', 'w');
     return;
   }
   APP_STATE.analyticsStockFilter = filter;
+  if (filter === 'longest') APP_STATE.analyticsStockSort = 'lastSold';
+  renderAnaBody();
+}
+
+function setAnalyticsStockDeadThreshold(days) {
+  const allowed = [60, 90, 180];
+  const threshold = Number(days);
+  if (!allowed.includes(threshold)) {
+    toast('Dead Stock বয়সের সীমা সঠিক নয়।', 'w');
+    return;
+  }
+  APP_STATE.analyticsStockDeadThresholdDays = threshold;
   renderAnaBody();
 }
 
@@ -241,7 +292,7 @@ function setAnalyticsStockAgeFilter(ageFilter) {
 }
 
 function setAnalyticsStockSort(sort) {
-  const allowed = ['cost', 'lastSold', 'velocity'];
+  const allowed = ['cost', 'lastSold', 'velocity', 'expiry'];
   if (!allowed.includes(sort)) {
     toast('স্টক সর্টটি সঠিক নয়।', 'w');
     return;
@@ -364,23 +415,37 @@ function renderAnaBody() {
   const deadStock = stockHealth.filter(inv => inv.isDead);
   const slowMovingStock = stockHealth.filter(inv => inv.isSlow);
   const expiryRiskStock = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft <= 60);
+  const expiredStock = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft <= 0);
+  const expiry30Stock = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft > 0 && inv.daysLeft <= 30);
+  const expiry60Stock = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft > 0 && inv.daysLeft <= 60);
+  const expiry90Stock = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft > 0 && inv.daysLeft <= 90);
   const blockedCost = items => items.reduce((sum, inv) => sum + (Number(inv.costValue) || 0), 0);
   const stockFilter = APP_STATE.analyticsStockFilter || 'all';
   const stockAgeFilter = APP_STATE.analyticsStockAgeFilter || 'all';
   const stockSort = APP_STATE.analyticsStockSort || 'cost';
+  const deadThresholdDays = getAnalyticsDeadThresholdDays();
+  if (!APP_STATE.analyticsStockDeadThresholdDays) APP_STATE.analyticsStockDeadThresholdDays = deadThresholdDays;
   const stockActions = APP_STATE.analyticsStockActions || Object.create(null);
   const filterOptions = [
     { value: 'all', label: 'সব' },
     { value: 'dead', label: 'Dead Stock' },
     { value: 'slow', label: 'Slow-Moving' },
-    { value: 'expiry', label: 'Expiry ঝুঁকি' },
+    { value: 'longest', label: 'সবচেয়ে বেশিদিন অবিক্রিত' },
+    { value: 'expired', label: 'মেয়াদোত্তীর্ণ' },
+    { value: 'expiry30', label: '৩০ দিনের মধ্যে' },
+    { value: 'expiry60', label: '৬০ দিনের মধ্যে' },
+    { value: 'expiry90', label: '৯০ দিনের মধ্যে' },
   ];
   const actionOptions = ['ডিসকাউন্ট/প্রমোশন', 'রিটার্ন/রিপ্লেস', 'পর্যবেক্ষণ'];
   const filteredStock = stockHealth.filter(inv => {
     const matchesStockFilter = stockFilter === 'dead' ? inv.isDead
       : stockFilter === 'slow' ? inv.isSlow
-        : stockFilter === 'expiry' ? inv.daysLeft !== null && inv.daysLeft <= 60
-          : true;
+        : stockFilter === 'longest' ? inv.neverSold || inv.daysSinceLastSold !== null && inv.daysSinceLastSold >= deadThresholdDays
+          : stockFilter === 'expired' ? inv.daysLeft !== null && inv.daysLeft <= 0
+            : stockFilter === 'expiry30' ? inv.daysLeft !== null && inv.daysLeft > 0 && inv.daysLeft <= 30
+              : stockFilter === 'expiry60' ? inv.daysLeft !== null && inv.daysLeft > 0 && inv.daysLeft <= 60
+                : stockFilter === 'expiry90' ? inv.daysLeft !== null && inv.daysLeft > 0 && inv.daysLeft <= 90
+                  : true;
     if (!matchesStockFilter) return false;
     if (stockAgeFilter === 'never') return inv.neverSold;
     if (stockAgeFilter === 'custom') {
@@ -392,12 +457,13 @@ function renderAnaBody() {
     return true;
   }).slice().sort((a, b) => {
     if (stockSort === 'lastSold') {
-      const aDate = a.lastSoldDate === 'কখনো বিক্রি হয়নি' ? '' : a.lastSoldDate;
-      const bDate = b.lastSoldDate === 'কখনো বিক্রি হয়নি' ? '' : b.lastSoldDate;
-      return bDate.localeCompare(aDate) || (Number(b.costValue) || 0) - (Number(a.costValue) || 0);
+      return compareAnalyticsLongestUnsold(a, b);
     }
     if (stockSort === 'velocity') {
       return a.velocity - b.velocity || (Number(b.costValue) || 0) - (Number(a.costValue) || 0);
+    }
+    if (stockSort === 'expiry') {
+      return compareAnalyticsExpiryFirst(a, b);
     }
     return (Number(b.costValue) || 0) - (Number(a.costValue) || 0);
   });
@@ -528,7 +594,7 @@ function renderAnaBody() {
       <div class="flex flex-wrap justify-between items-start gap-2 mb-4">
         <div>
           <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200"><i class="fa-solid fa-hourglass-half text-amber-500 mr-1"></i> Dead Stock ও Slow-Moving ব্যবস্থাপনা</h5>
-          <p class="text-[11px] text-slate-400 mt-1">শুধু বর্তমান স্টক থাকা ওষুধ; নির্বাচিত মেয়াদের বিক্রয় ও লোড করা ইতিহাস থেকে হিসাব। Slow-Moving: বিক্রয় আছে, কিন্তু নির্বাচিত মেয়াদে স্টক শেষ হওয়ার গতি কম।</p>
+          <p class="text-[11px] text-slate-400 mt-1">শুধু বর্তমান স্টক থাকা ওষুধ; লোড করা বিক্রয় ইতিহাস ও শেষ বিক্রির তারিখ থেকে হিসাব। Dead Stock = কখনো বিক্রি হয়নি, Dead সীমা অতিক্রান্ত, বা মেয়াদোত্তীর্ণ; Slow-Moving = গত ৩০ দিন+ অবিক্রিত অথবা stock coverage ৬০ দিনের বেশি।</p>
         </div>
       </div>
 
@@ -544,9 +610,9 @@ function renderAnaBody() {
           <div class="text-xs text-slate-500">আটকে থাকা Cost ৳${fmtK(blockedCost(slowMovingStock))}</div>
         </div>
         <div class="rounded-lg border border-orange-200 dark:border-orange-900/50 bg-orange-50/60 dark:bg-orange-900/10 px-4 py-3">
-          <div class="text-xs text-orange-700 dark:text-orange-400">Expiry ঝুঁকি (≤৬০ দিন)</div>
-          <div class="text-lg font-bold text-slate-800 dark:text-white">${expiryRiskStock.length} টি</div>
-          <div class="text-xs text-slate-500">মেয়াদোত্তীর্ণ পণ্যও অন্তর্ভুক্ত</div>
+          <div class="text-xs text-orange-700 dark:text-orange-400">Expiry ঝুঁকি</div>
+          <div class="text-lg font-bold text-slate-800 dark:text-white">${expiryRiskStock.length} টি ≤৬০ দিন</div>
+          <div class="text-xs text-slate-500">মেয়াদোত্তীর্ণ ${expiredStock.length} · ৩০ দিন ${expiry30Stock.length} · ৬০ দিন ${expiry60Stock.length} · ৯০ দিন ${expiry90Stock.length}</div>
         </div>
       </div>
 
@@ -560,12 +626,20 @@ function renderAnaBody() {
           সর্ট
           <select onchange="setAnalyticsStockSort(this.value)" class="px-2 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
             <option value="cost" ${stockSort === 'cost' ? 'selected' : ''}>আটকে থাকা Cost Value</option>
-            <option value="lastSold" ${stockSort === 'lastSold' ? 'selected' : ''}>সর্বশেষ বিক্রি</option>
+            <option value="lastSold" ${stockSort === 'lastSold' ? 'selected' : ''}>সবচেয়ে বেশিদিন অবিক্রিত</option>
             <option value="velocity" ${stockSort === 'velocity' ? 'selected' : ''}>কম Velocity</option>
+            <option value="expiry" ${stockSort === 'expiry' ? 'selected' : ''}>নিকটতম Expiry আগে</option>
           </select>
         </label>
       </div>
       <div class="flex flex-wrap items-center gap-2 mb-3">
+        <label for="analytics-stock-dead-threshold" class="text-xs text-slate-500">Dead Stock সীমা</label>
+        <select id="analytics-stock-dead-threshold" onchange="setAnalyticsStockDeadThreshold(this.value)"
+          class="px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+          <option value="60" ${deadThresholdDays === 60 ? 'selected' : ''}>৬০ দিন</option>
+          <option value="90" ${deadThresholdDays === 90 ? 'selected' : ''}>৯০ দিন</option>
+          <option value="180" ${deadThresholdDays === 180 ? 'selected' : ''}>১৮০ দিন</option>
+        </select>
         <label for="analytics-stock-age-filter" class="text-xs text-slate-500">শেষ বিক্রির বয়স</label>
         <select id="analytics-stock-age-filter" onchange="setAnalyticsStockAgeFilter(this.value)"
           class="px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
@@ -598,8 +672,11 @@ function renderAnaBody() {
               const suggestedAction = inv.isDead ? 'ডিসকাউন্ট/প্রমোশন' : inv.daysLeft !== null && inv.daysLeft <= 60 ? 'রিটার্ন/রিপ্লেস' : 'পর্যবেক্ষণ';
               const action = stockActions[inv.medId] || suggestedAction;
               const lastSoldLabel = inv.neverSold
-                ? 'সর্বশেষ বিক্রি: কখনো বিক্রি হয়নি'
+                ? 'লোড থাকা রেকর্ডে কখনো বিক্রি হয়নি'
                 : `সর্বশেষ বিক্রি: ${inv.lastSoldDate}`;
+              const neverSoldBadge = inv.neverSold
+                ? '<span class="inline-flex rounded-full px-2 py-0.5 mt-1 bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300">কখনো বিক্রি হয়নি</span>'
+                : '';
               const elapsedLabel = inv.neverSold ? 'কখনো বিক্রি হয়নি' :
                 `${inv.daysSinceLastSold} দিন · ${inv.weeksSinceLastSold} সপ্তাহ · ${inv.monthsSinceLastSold} মাস`;
               const purchaseCadence = inv.averagePurchaseIntervalDays === null
@@ -610,10 +687,21 @@ function renderAnaBody() {
                 : inv.suggestedReorderQty > 0 ? `${inv.suggestedReorderQty} pcs প্রস্তাব` : 'এখনই প্রয়োজন নেই';
               const expiryLabel = inv.daysLeft === null
                 ? (inv.nearestExpiry ? inv.nearestExpiry : 'মেয়াদ নেই')
-                : inv.daysLeft < 0 ? `মেয়াদোত্তীর্ণ ${Math.abs(inv.daysLeft)} দিন` : `${inv.nearestExpiry} · ${inv.daysLeft} দিন`;
-              const expiryClass = inv.daysLeft !== null && inv.daysLeft <= 60
-                ? 'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400'
-                : 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300';
+                : inv.daysLeft <= 0 ? `মেয়াদোত্তীর্ণ ${Math.abs(inv.daysLeft)} দিন`
+                  : inv.daysLeft <= 30 ? `${inv.nearestExpiry} · ৩০ দিনের মধ্যে`
+                    : inv.daysLeft <= 60 ? `${inv.nearestExpiry} · ৬০ দিনের মধ্যে`
+                      : inv.daysLeft <= 90 ? `${inv.nearestExpiry} · ৯০ দিনের মধ্যে`
+                        : `${inv.nearestExpiry} · ${inv.daysLeft} দিন`;
+              const expiryBucket = getAnalyticsExpiryBucket(inv.daysLeft);
+              const expiryClass = expiryBucket === 'expired'
+                ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+                : expiryBucket === '30'
+                  ? 'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400'
+                  : expiryBucket === '60'
+                    ? 'bg-orange-50 text-orange-700 dark:bg-orange-900/20 dark:text-orange-400'
+                    : expiryBucket === '90'
+                      ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
+                      : 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300';
               const statusLabel = inv.isDead ? 'Dead Stock' : inv.isSlow ? 'Slow-Moving' : 'চলমান';
               return `<tr class="border-t border-slate-100 dark:border-slate-700/70">
                 <td class="px-3 py-2">
@@ -625,6 +713,7 @@ function renderAnaBody() {
                 <td class="px-3 py-2 text-right font-mono">${fmt(inv.soldQty)} / ${fmt(inv.velocity)}</td>
                 <td class="px-3 py-2 text-slate-600 dark:text-slate-300">
                   <div>${esc(lastSoldLabel)}</div>
+                  ${neverSoldBadge}
                   <div class="text-[10px] text-slate-400">${esc(elapsedLabel)}</div>
                 </td>
                 <td class="px-3 py-2"><span class="inline-flex rounded-full px-2 py-1 ${expiryClass}">${esc(expiryLabel)}</span></td>
@@ -643,7 +732,7 @@ function renderAnaBody() {
           </tbody>
         </table>
       </div>
-      <p class="text-[10px] text-slate-400 mt-2">রি-অর্ডার প্রস্তাব = ৩৩ দিনের (৩০ দিন + ৩ দিনের buffer) বিক্রয়-চাহিদা বা reorder level—যেটি বেশি—থেকে বর্তমান stock বাদ; বিক্রয় শূন্য হলে পর্যালোচনা ছাড়া পরিমাণ প্রস্তাব করা হয় না। ক্রয়-interval কেবল লোড করা purchase history-র ক্রয়-তারিখ থেকে। অ্যাকশন নির্বাচন শুধু এই সেশনের UI state-এ রাখা হয়; POS, FEFO স্টক বা Firestore-এ কোনো পরিবর্তন হয় না।</p>
+      <p class="text-[10px] text-slate-400 mt-2">Dead/Slow সীমা ও Expiry রেজাল্টে কোনো অতিরিক্ত Firestore read হয় না। “সবচেয়ে বেশিদিন অবিক্রিত” কখনো-না-বিক্রি আগে, তারপর পুরনো সর্বশেষ বিক্রি সর্বোচ্চ বয়স, শেষে Cost Value অনুযায়ী সাজায়। রি-অর্ডার প্রস্তাব = ৩৩ দিনের (৩০ দিন + ৩ দিনের buffer) বিক্রয়-চাহিদা বা reorder level—যেটি বেশি—থেকে বর্তমান stock বাদ; বিক্রয় শূন্য হলে পর্যালোচনা ছাড়া পরিমাণ প্রস্তাব করা হয় না। ক্রয়-interval কেবল লোড করা purchase history-র ক্রয়-তারিখ থেকে। অ্যাকশন নির্বাচন শুধু এই সেশনের UI state-এ রাখা হয়; POS, FEFO স্টক বা Firestore-এ কোনো পরিবর্তন হয় না।</p>
     </section>
   `;
 }
