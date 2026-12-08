@@ -228,8 +228,8 @@ async function lookupChamberPhone(phone) {
       document.getElementById('chamber-age').value = '';
     }
     const _ae=document.getElementById("chamber-address");if(_ae&&!_ae.value.trim()){const _pv=(newest&&newest.address)||(customer&&customer.address)||"";if(_pv)_ae.value=_pv;}
-      const _ae=document.getElementById("chamber-address");if(_ae&&!_ae.value.trim()){const _pv=(newest&&newest.address)||(customer&&customer.address)||"";if(_pv)_ae.value=_pv;}
       const addressEl = document.getElementById('chamber-address-reference');
+      if(addressEl){const _pv=(newest&&newest.address)||(customer&&customer.address)||"";if(_pv&&!addressEl.textContent)addressEl.textContent=`ঠিকানা: ${_pv}`;const _ae=document.getElementById("chamber-address");if(_ae&&!_ae.value.trim()&&_pv)_ae.value=_pv;}
     if (addressEl) addressEl.textContent = customer?.address ? `ঠিকানা (রেফারেন্স): ${customer.address}` : '';
     const hint = document.getElementById('chamber-phone-hint');
     if (hint) hint.textContent = latest.length ? `${latest.length}টি সাম্প্রতিক ভিজিট পাওয়া গেছে` : customer ? 'গ্রাহক তালিকা থেকে মিলেছে' : 'নতুন রোগী';
