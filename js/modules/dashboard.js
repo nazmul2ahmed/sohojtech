@@ -220,6 +220,7 @@ function computeSmartSuggestions(state) {
       color: outCount ? 'red' : 'amber',
       text: `${activeReorder.length} টি Active Priority রি-অর্ডার (${outCount} টি স্টকশূন্য) — বিক্রয় গতিতে পরিমাণ নির্ধারণ করুন।`,
       action: 'reorderList',
+      priorityFilter: 'active',
     });
   }
 
@@ -230,6 +231,7 @@ function computeSmartSuggestions(state) {
       color: 'amber',
       text: `${slowMoving.length} টি Slow-Moving ওষুধ — অন্ধভাবে অর্ডার না করে stock coverage ও মেয়াদ যাচাই করুন।`,
       action: 'reorderList',
+      priorityFilter: 'slow',
     });
   }
 
@@ -242,6 +244,7 @@ function computeSmartSuggestions(state) {
       color: 'red',
       text: `${deadOrExpired.length} টি Dead/Never-Sold/Expired Hold-Review — অর্ডার না করে ডিসকাউন্ট, রিটার্ন বা রিপ্লেসমেন্ট বিবেচনা করুন।`,
       action: 'reorderList',
+      priorityFilter: 'hold',
     });
   }
 
@@ -300,7 +303,7 @@ function renderSmartSuggestionsCard(suggestions) {
           <div class="flex items-start gap-3 px-3 py-2.5 rounded-lg border ${colorMap[s.color]}">
             <i class="fa-solid ${s.icon} mt-0.5"></i>
             <span class="text-sm flex-1">${s.text}</span>
-            ${s.action === 'reorderList' ? `<button onclick="openReorderQuickListModal()" class="text-xs font-semibold underline whitespace-nowrap flex-shrink-0">তালিকা দেখুন</button>` : ''}
+            ${s.action === 'reorderList' ? `<button onclick="openReorderQuickListModal('${esc(s.priorityFilter || 'all')}')" class="text-xs font-semibold underline whitespace-nowrap flex-shrink-0">তালিকা দেখুন</button>` : ''}
           </div>`).join('')}
       </div>
     </div>`;

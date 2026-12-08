@@ -135,7 +135,60 @@ async function fetchRepsForSupplierGroups(supplierGroups) {
 // ────────────────────────────────────────────────────────────
 // MODAL — খোলা + প্রগ্রেসিভ লোড
 // ────────────────────────────────────────────────────────────
-async function openReorderQuickListModal() {
+let _reorderModalState = { allCandidates: [], repDataMap: {}, activeFilter: 'all' };
+
+function filterReorderCandidatesByTab(candidates, filterKey) {
+  if (!Array.isArray(candidates)) return [];
+  if (filterKey === 'active') return candidates.filter(c => c.priorityClass === 'active');
+  if (filterKey === 'slow') return candidates.filter(c => c.priorityClass === 'slow');
+  if (filterKey === 'hold') return candidates.filter(c => c.priorityClass === 'hold');
+  return candidates;
+}
+
+function renderReorderFilterTabs(allCandidates, activeFilter) {
+  const counts = {
+    all: allCandidates.length,
+    active: allCandidates.filter(c => c.priorityClass === 'active').length,
+    slow: allCandidates.filter(c => c.priorityClass === 'slow').length,
+    hold: allCandidates.filter(c => c.priorityClass === 'hold').length,
+  };
+  const tabs = [
+    { key: 'all', label: 'সব' },
+    { key: 'active', label: 'Active' },
+    { key: 'slow', label: 'Slow' },
+    { key: 'hold', label: 'Hold' },
+  ];
+  return `
+    <div id="reorder-filter-tabs" class="flex flex-wrap gap-1.5 mb-4">
+      ${tabs.map(t => {
+        const isActive = t.key === activeFilter;
+        const cls = isActive
+          ? 'bg-brand text-white border-brand'
+          : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600 hover:bg-slate-200/70 dark:hover:bg-slate-700';
+        return `<button type="button" onclick="selectReorderModalFilter('${t.key}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${cls}">${t.label} (${counts[t.key]})</button>`;
+      }).join('')}
+    </div>`;
+}
+
+function selectReorderModalFilter(filterKey) {
+  const valid = ['all', 'active', 'slow', 'hold'].includes(filterKey) ? filterKey : 'all';
+  _reorderModalState.activeFilter = valid;
+  const tabsEl = document.getElementById('reorder-filter-tabs');
+  if (tabsEl) {
+    tabsEl.outerHTML = renderReorderFilterTabs(_reorderModalState.allCandidates, valid);
+  }
+  const filtered = filterReorderCandidatesByTab(_reorderModalState.allCandidates, valid);
+  if (!filtered.length) {
+    renderReorderListEmpty('এই ফিল্টারে কোনো ওষুধ নেই।');
+    return;
+  }
+  const { supplierGroups, unassigned } = buildReorderGroups(filtered);
+  renderReorderListBody(supplierGroups, unassigned, _reorderModalState.repDataMap);
+}
+
+async function openReorderQuickListModal(initialFilter = 'all') {
+  const startFilter = ['all', 'active', 'slow', 'hold'].includes(initialFilter) ? initialFilter : 'all';
+  _reorderModalState = { allCandidates: [], repDataMap: {}, activeFilter: startFilter };
   document.getElementById('reorder-list-modal')?.remove();
 
   const modal = document.createElement('div');
@@ -144,7 +197,8 @@ async function openReorderQuickListModal() {
   modal.innerHTML = `
     <div class="bg-white dark:bg-slate-800 rounded-xl p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto">
       <h4 class="font-bold text-slate-800 dark:text-white mb-1"><i class="fa-solid fa-truck-fast text-brand mr-1"></i> রি-অর্ডার তালিকা</h4>
-      <p class="text-xs text-slate-400 mb-4">স্টকশূন্য/স্বল্প-স্টক ওষুধ, সরবরাহকারী অনুযায়ী গ্রুপ করা — প্রতি গ্রুপ কপি করে সরাসরি WhatsApp/SMS-এ পাঠান।</p>
+      <p class="text-xs text-slate-400 mb-3">স্টকশূন্য/স্বল্প-স্টক ওষুধ, সরবরাহকারী অনুযায়ী গ্রুপ করা — প্রতি গ্রুপ কপি করে সরাসরি WhatsApp/SMS-এ পাঠান।</p>
+      ${renderReorderFilterTabs([], startFilter)}
       <div id="reorder-list-body">
         <div class="text-center text-slate-400 text-sm py-10"><i class="fa-solid fa-spinner fa-spin mr-2"></i>লোড হচ্ছে...</div>
       </div>
@@ -153,23 +207,37 @@ async function openReorderQuickListModal() {
   document.body.appendChild(modal);
   openAppModal('reorder-list-modal', () => document.getElementById('reorder-list-modal')?.remove());
 
-  const candidates = getReorderCandidates();
-  if (!candidates.length) {
+  const allCandidates = getReorderCandidates();
+  _reorderModalState.allCandidates = allCandidates;
+  const tabsEl = document.getElementById('reorder-filter-tabs');
+  if (tabsEl) {
+    tabsEl.outerHTML = renderReorderFilterTabs(allCandidates, startFilter);
+  }
+
+  if (!allCandidates.length) {
     renderReorderListEmpty();
     return;
   }
 
-  const { supplierGroups, unassigned } = buildReorderGroups(candidates);
-  const repDataMap = await fetchRepsForSupplierGroups(supplierGroups);
+  const { supplierGroups: allSupplierGroups } = buildReorderGroups(allCandidates);
+  const repDataMap = await fetchRepsForSupplierGroups(allSupplierGroups);
   if (!document.getElementById('reorder-list-body')) return; // মডাল ততক্ষণে বন্ধ হয়ে গেলে safe no-op
+  _reorderModalState.repDataMap = repDataMap;
 
+  const filtered = filterReorderCandidatesByTab(allCandidates, startFilter);
+  if (!filtered.length) {
+    renderReorderListEmpty('এই ফিল্টারে কোনো ওষুধ নেই।');
+    return;
+  }
+
+  const { supplierGroups, unassigned } = buildReorderGroups(filtered);
   renderReorderListBody(supplierGroups, unassigned, repDataMap);
 }
 
-function renderReorderListEmpty() {
+function renderReorderListEmpty(message = 'স্টকশূন্য/স্বল্প-স্টক কোনো ওষুধ নেই।') {
   const box = document.getElementById('reorder-list-body');
   if (!box) return;
-  box.innerHTML = `<div class="text-center text-slate-400 text-sm py-10"><i class="fa-solid fa-circle-check text-2xl opacity-30 mb-2 block"></i>স্টকশূন্য/স্বল্প-স্টক কোনো ওষুধ নেই।</div>`;
+  box.innerHTML = `<div class="text-center text-slate-400 text-sm py-10"><i class="fa-solid fa-circle-check text-2xl opacity-30 mb-2 block"></i>${esc(message)}</div>`;
 }
 
 function renderReorderListBody(supplierGroups, unassigned, repDataMap) {
