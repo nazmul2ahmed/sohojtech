@@ -85,6 +85,19 @@ function compareBatchExpiry(a, b, direction = 'asc') {
   return direction === 'asc' ? da - db : db - da;
 }
 
+function isBatchExpiredBeforeDate(expiry, referenceDate = todayStr()) {
+  const expiryMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(expiry || ''));
+  const expiryDate = expiryMatch
+    ? new Date(Number(expiryMatch[1]), Number(expiryMatch[2]) - 1, Number(expiryMatch[3]))
+    : parseExpiryDate(expiry);
+  if (!expiryDate || isNaN(expiryDate.getTime())) return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(referenceDate || ''));
+  const dateParts = match ? match.slice(1).map(Number) : todayStr().split('-').map(Number);
+  const reference = new Date(dateParts[0], dateParts[1] - 1, dateParts[2]);
+  expiryDate.setHours(0, 0, 0, 0);
+  return expiryDate < reference;
+}
+
 function setText(id, text) {
   const el = document.getElementById(id);
   if (el) el.textContent = text;

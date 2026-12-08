@@ -18,9 +18,11 @@ function initSyncEngine() {
   // ✅ ফিক্স: গত সেশনে (ট্যাব ক্র্যাশ/বন্ধ) যদি কোনো এন্ট্রি 'syncing'
   // অবস্থায় আটকে থেকে যায়, সেটা এখন কেউ প্রসেস করছে না — তাই বুটেই
   // সেগুলোকে 'queued'-এ ফিরিয়ে দেওয়া হচ্ছে, নাহলে চিরতরে আটকে থাকবে।
-  resetStuckSyncingEntries().finally(() => {
+  resetStuckSyncingEntries().then(() => {
     refreshSyncBadge(); // ✅ ধাপ ১৮: বুট-টাইমে সঠিক (uid-ফিল্টারড) pending count সাথে সাথে দেখানো
     if (navigator.onLine) triggerSync();
+  }).catch(err => {
+    console.error('Sync queue পুনরুদ্ধার করতে সমস্যা:', err);
   });
 
   // ✅ ফিক্স: শুধু 'online' ইভেন্টের উপর নির্ভর করা যথেষ্ট নয় — এটা মোবাইল
@@ -151,7 +153,7 @@ async function attemptSync(entry) {
 // এখন প্রতিটা টাইপের নিজস্ব ফাংশন — getSyncTypeRegistry()-এর applyFn হিসেবে bound
 function applySyncedSale(entry) {
   const sale = entry.payload;
-  sale.items.filter(item => !item.isService).forEach(item => deductStockFEFO(item.medId, item.qty));
+  sale.items.filter(item => !item.isService).forEach(item => deductStockFEFO(item.medId, item.qty, sale.date));
   if (sale.customerId !== 'WALK_IN') applyCustomerDueChange(sale.customerId, sale.due, sale.cashPaid);
   APP_STATE.sales.push(sale);
   APP_STATE.pendingSales = (APP_STATE.pendingSales || []).filter(s => s.invoiceNo !== sale.invoiceNo);

@@ -17,6 +17,15 @@ const CHANGELOG_STORAGE_KEY = 'pharmacy-last-seen-version';
 // নতুন → পুরনো অর্ডারে (সবচেয়ে সাম্প্রতিক এন্ট্রি সবার উপরে)
 const CHANGELOG = [
   {
+    version: '5.1.0-pwa-v69',
+    date: '২০২৬-১২-০৮',
+    items: [
+      'POS FEFO এখন বিক্রির তারিখ অনুযায়ী মেয়াদোত্তীর্ণ ব্যাচ বাদ দেয়; customer/supplier return-এ stock ও due validation শক্ত করা হয়েছে',
+      'প্রাথমিক APP_STATE hydration শেষ হওয়ার পর offline sync queue চালু হয়, যাতে startup mutation হারিয়ে না যায়',
+      'Analytics-এ period ও current due snapshot আলাদা, FIFO aging boundary স্পষ্ট, এবং Risk Watch-কে in-memory alert হিসেবে চিহ্নিত করা হয়েছে',
+    ],
+  },
+  {
     version: '5.1.0-pwa',
     date: '২০২৬-০৭-২৬',
     items: [

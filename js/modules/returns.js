@@ -110,30 +110,36 @@ function renderRetForm() {
 
 function onRetInvoiceSelect(invoiceNo) {
   const box = document.getElementById('ret-cust-items');
+  if (!box) return;
   if (!invoiceNo) { box.innerHTML = ''; return; }
   const sale = APP_STATE.sales.find(s => s.invoiceNo === invoiceNo);
+  if (!sale) { box.innerHTML = '<p class="text-sm text-amber-600">বিক্রয় ইনভয়েসটি আর পাওয়া যাচ্ছে না।</p>'; return; }
   const customer = APP_STATE.customers.find(c => c.id === sale.customerId);
-  const rows = sale.items.map((item, i) => {
+  const returnableItems = (sale.items || []).map((item, index) => ({ item, index }))
+    .filter(({ item }) => item && item.isService !== true && item.medId);
+  const rows = returnableItems.map(({ item, index }) => {
     const already = returnedQty(invoiceNo, item.medId, 'customer');
     const maxQty = item.qty - already;
     return `<div class="flex items-center gap-3 py-2 border-b border-slate-100 dark:border-slate-700/50">
       <div class="flex-1 min-w-0"><div class="text-sm font-semibold">${esc(item.name)}</div><div class="text-[11px] text-slate-400">বিক্রিত: ${item.qty} | ফেরতযোগ্য: ${maxQty}</div></div>
-      <input type="number" id="ret-c-qty-${i}" min="0" max="${maxQty}" value="0" oninput="calcRetCustTotal()"
+      <input type="number" id="ret-c-qty-${index}" min="0" max="${maxQty}" value="0" oninput="calcRetCustTotal()"
         class="w-20 px-2 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
     </div>`;
   }).join('');
+  const hasServiceLines = (sale.items || []).some(item => item && item.isService === true);
   const dueNote = customer && customer.due > 0
     ? `<label class="flex items-center gap-2 text-sm py-1"><input type="radio" name="ret-c-method" value="বাকি সমন্বয়" checked> বাকির সাথে সমন্বয় (বর্তমান বাকি ৳${fmt(customer.due)})</label>
        <label class="flex items-center gap-2 text-sm py-1"><input type="radio" name="ret-c-method" value="নগদ ফেরত"> নগদ ফেরত</label>`
     : `<input type="hidden" id="ret-c-method-fixed" value="নগদ ফেরত"><p class="text-sm text-slate-500">কোনো বাকি নেই — নগদ ফেরত হবে।</p>`;
 
   box.innerHTML = `
-    <div class="mt-2 mb-3">${rows}</div>
+    <div class="mt-2 mb-3">${rows || '<p class="text-sm text-slate-500">এই ইনভয়েসে ফেরতযোগ্য ওষুধ নেই। সার্ভিস লাইন ইনভেন্টরি রিটার্নের আওতায় নয়।</p>'}</div>
+    ${hasServiceLines && rows ? '<p class="text-[11px] text-slate-400 mb-2">সার্ভিস লাইন ইনভেন্টরি রিটার্নের আওতায় নয়।</p>' : ''}
     <div class="mb-3">${dueNote}</div>
     <div class="flex justify-between items-center mb-3 bg-brand/10 rounded-lg px-3 py-2">
       <span class="text-sm font-semibold">মোট ফেরত পরিমাণ</span><span id="ret-c-total" class="font-mono font-bold text-brand">৳০.০০</span>
     </div>
-    <button id="ret-c-submit-btn" onclick="submitCustomerReturn('${invoiceNo}')" class="btn btn-primary btn-block">রিটার্ন নিশ্চিত করুন</button>`;
+    <button id="ret-c-submit-btn" onclick="submitCustomerReturn('${invoiceNo}')" class="btn btn-primary btn-block" ${rows ? '' : 'disabled'}>রিটার্ন নিশ্চিত করুন</button>`;
 }
 
 function calcRetCustTotal() {
@@ -141,6 +147,7 @@ function calcRetCustTotal() {
   if (!sale) return;
   let total = 0;
   sale.items.forEach((item, i) => {
+    if (!item || item.isService === true || !item.medId) return;
     const qty = parseFloat(document.getElementById(`ret-c-qty-${i}`)?.value) || 0;
     const gross = qty * item.price;
     total += gross - gross * (item.discountPct || 0) / 100;
@@ -152,15 +159,17 @@ async function submitCustomerReturn(invoiceNo) {
   if (guardReadOnly()) return;
   hideEl('ret-error');
   const sale = APP_STATE.sales.find(s => s.invoiceNo === invoiceNo);
+  if (!sale) return showRetError('বিক্রয় ইনভয়েসটি আর পাওয়া যাচ্ছে না।');
   const customer = APP_STATE.customers.find(c => c.id === sale.customerId);
   const method = customer && customer.due > 0
-    ? document.querySelector('input[name="ret-c-method"]:checked')?.value
+    ? document.querySelector('input[name="ret-c-method"]:checked')?.value || 'নগদ ফেরত'
     : 'নগদ ফেরত';
 
   const items = [];
   let amount = 0, cost = 0;
   for (let i = 0; i < sale.items.length; i++) {
     const item = sale.items[i];
+    if (!item || item.isService === true || !item.medId) continue;
     const qty = parseFloat(document.getElementById(`ret-c-qty-${i}`)?.value) || 0;
     if (qty <= 0) continue;
     const already = returnedQty(invoiceNo, item.medId, 'customer');

@@ -42,7 +42,6 @@ function renderAnalyticsModule() {
   APP_STATE.anaFrom = APP_STATE.anaFrom || addDaysStr(today, -29);
   APP_STATE.anaTo = APP_STATE.anaTo || today;
 
-  const anyCapReached = APP_STATE.capReached && (APP_STATE.capReached.sales || APP_STATE.capReached.purchases || APP_STATE.capReached.returns);
   const fyOptions = getFiscalYearOptions();
 
   c.innerHTML = `
@@ -73,12 +72,13 @@ function renderAnalyticsModule() {
         <button type="button" onclick="downloadAnalyticsReportsCsv()" class="px-2.5 py-1.5 text-xs border border-emerald-500 text-emerald-600 rounded-lg font-semibold"><i class="fa-solid fa-file-csv mr-1"></i>CSV</button>
       </div>
     </div>
+    <p class="text-[10px] text-slate-400 mt-2">তারিখের রেঞ্জ বিক্রয়/P&amp;L/ক্রয়ের সময়কাল নির্ধারণ করে। কাস্টমার বকেয়া আজকের বর্তমান ব্যালান্সের snapshot; Stock Health বর্তমান inventory, আর velocity নির্বাচিত সময়কালের।</p>
     <span id="fy-load-status" class="block text-[10px] text-slate-400 mt-1"></span>
   </div>
 
-  ${anyCapReached && !APP_STATE.olderHistoryLoaded ? `
+  ${!APP_STATE.olderHistoryLoaded ? `
   <div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-400 text-xs rounded-lg px-3 py-2 mb-4">
-    <i class="fa-solid fa-circle-info mr-1"></i> বুট-টাইমে সাম্প্রতিক ৮,০০০টা এন্ট্রি পর্যন্ত লোড হয়েছে (পারফরম্যান্সের জন্য) — এই মেয়াদের কিছু পুরনো তথ্য এখনো এই চার্টে/সারসংক্ষেপে অন্তর্ভুক্ত নাও থাকতে পারে। সম্পূর্ণ ছবি পেতে ওপরের "১২ মাসের আগের হিস্টোরি লোড করুন" বাটন চাপুন।
+    <i class="fa-solid fa-circle-info mr-1"></i> বুট-টাইমে সর্বশেষ ১২ মাসের (প্রতি বিক্রয়/ক্রয়/রিটার্নে সর্বোচ্চ ৮,০০০টি) ইতিহাস লোড হয়েছে। পুরনো বকেয়া/বিক্রয় অনুপস্থিত থাকতে পারে; পূর্ণ ইতিহাস পেতে "পুরনো হিস্টোরি" চাপুন।
   </div>` : ''}
   <div id="ana-body"></div>
 `;
@@ -395,7 +395,11 @@ function buildCustomerAgingReport(asOfDate = todayStr()) {
     const lots = [];
     (openingEntriesByCustomer.get(customer.id) || []).forEach(entry => {
       const amount = round2(Number(entry.amount) || 0);
-      if (amount > 0) lots.push({ kind: 'opening', date: entry.date || '1970-01-01', amount });
+      if (amount > 0) lots.push({
+        kind: 'opening',
+        date: parseAnalyticsDateOnly(entry.date) ? entry.date : asOfDate,
+        amount,
+      });
     });
 
     customerSales.forEach(sale => {
@@ -434,7 +438,7 @@ function buildCustomerAgingReport(asOfDate = todayStr()) {
       } else {
         lots.unshift({
           kind: 'reconciled',
-          date: lots.length ? lots[0].date : asOfDate,
+          date: asOfDate,
           amount: round2(remainingDue - allocatedBeforeReconcile),
         });
       }
@@ -576,8 +580,8 @@ function applyCustomerRanking(customers, asOfDate) {
     const weakRecentPayment = customer.due > 0
       && (daysSinceLastPayment === null || daysSinceLastPayment >= 90);
     const riskReasons = [];
-    if (customer.agedDue90Plus > 0) riskReasons.push('৯০+ দিনের বকেয়া');
-    else if (customer.agedDue60Plus > 0) riskReasons.push('৬০+ দিনের বকেয়া');
+    if (customer.agedDue90Plus > 0) riskReasons.push('৯০ দিনের বেশি বকেয়া');
+    else if (customer.agedDue60Plus > 0) riskReasons.push('৬০+ দিনের বকেয়া (৬০ দিন থেকে)');
     if (highDue) riskReasons.push('উচ্চ বকেয়া');
     if (weakRecentPayment) riskReasons.push('৯০ দিনে আদায় নেই');
 
@@ -676,7 +680,8 @@ function buildSupplierPurchaseReport(from, to) {
 
 function buildAnalyticsReportCsv(from, to) {
   const pl = buildPeriodNetPLReport(from, to);
-  const aging = buildCustomerAgingReport(to);
+  const agingAsOfDate = todayStr();
+  const aging = buildCustomerAgingReport(agingAsOfDate);
   const supplierReport = buildSupplierPurchaseReport(from, to);
   const stockHealth = buildAnalyticsStockHealth(
     APP_STATE.inventory, APP_STATE.sales, from, to, APP_STATE.purchases, APP_STATE.medicines
@@ -696,8 +701,8 @@ function buildAnalyticsReportCsv(from, to) {
     ['Supplier Write-off Loss', pl.supplierWriteOffLoss],
     ['Net Profit / Loss', pl.netProfit],
     [],
-    ['Customer Due Aging', 'Age measured from invoice/opening date; no contractual due date'],
-    ['Customer', 'Phone', 'Total Billed', 'Customer Returns', 'Net Billed', 'Total Paid', 'Current Due', 'Due Invoice Count', 'Oldest Unpaid Age Days', 'Purchase Count', 'Last Purchase Date', '0-30', '31-60', '61-90', '90+', 'Rank Score', 'Rank', 'Risk Watch', 'Last Payment Date', 'Last Payment Amount'],
+    ['Customer Due Aging', `Current balance snapshot as of ${agingAsOfDate}; age since invoice/opening date; no contractual due date; unreconciled amount assigned to snapshot date`],
+    ['Customer', 'Phone', 'Total Billed', 'Customer Returns', 'Net Billed', 'Total Paid', 'Current Due', 'Due Invoice Count', 'Oldest Unpaid Age Days', 'Purchase Count', 'Last Purchase Date', '0-30', '31-60', '61-90', '91+ (>90 days)', 'Rank Score', 'Rank', 'In-memory Risk Watch (not blacklist)', 'Last Payment Date', 'Last Payment Amount'],
   ];
   aging.customers.forEach(customer => rows.push([
     customer.name, customer.phone, customer.totalBilled, customer.customerReturnAmount, customer.netBilled, customer.totalPaid, customer.due,
@@ -724,7 +729,7 @@ function buildAnalyticsReportCsv(from, to) {
     ['Supplier Returns - Cash', supplierReport.supplierReturnCash],
     ['Supplier Write-offs', supplierReport.supplierWriteOff],
     [],
-    ['Stock Health / Longest Unsold'],
+    ['Stock Health / Longest Unsold', `Current inventory snapshot; velocity from ${from} through ${to}; last sale age as of today; loaded history may be partial`],
     ['Medicine', 'Stock', 'Cost Value', 'Velocity / day', 'Last Sold', 'Days Since Last Sold', 'Never Sold', 'Dead', 'Slow', 'Expiry Days', 'Suggested Reorder Qty'],
   );
   stockHealth.forEach(inv => rows.push([
@@ -747,7 +752,8 @@ function printAnalyticsReports() {
   const from = APP_STATE.anaFrom || todayStr();
   const to = APP_STATE.anaTo || todayStr();
   const pl = buildPeriodNetPLReport(from, to);
-  const aging = buildCustomerAgingReport(to);
+  const agingAsOfDate = todayStr();
+  const aging = buildCustomerAgingReport(agingAsOfDate);
   const supplierReport = buildSupplierPurchaseReport(from, to);
   const stockHealth = buildAnalyticsStockHealth(
     APP_STATE.inventory, APP_STATE.sales, from, to, APP_STATE.purchases, APP_STATE.medicines
@@ -777,16 +783,16 @@ function printAnalyticsReports() {
   </style>`;
   printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Analytics Report</title>${style}</head><body>
     <h1>${esc(APP_STATE.pharmacyName || 'ফার্মেসি')} — Analytics Report</h1>
-    <p class="muted">${esc(from)} থেকে ${esc(to)}</p>
+    <p class="muted">Period reports: ${esc(from)} থেকে ${esc(to)} · Current due snapshot: ${esc(agingAsOfDate)}</p>
     <h2>Period Net P&L</h2>
     <table><tbody>${plRows.map(([label, value]) => `<tr><td>${esc(label)}</td><td class="num">৳${esc(fmt(value))}</td></tr>`).join('')}</tbody></table>
-    <h2>Customer Due Aging <span class="muted">(age since invoice/opening entry; no contractual due date)</span></h2>
+    <h2>Customer Due Aging <span class="muted">(current balance snapshot ${esc(agingAsOfDate)}; age since invoice/opening entry, not contractual due date; unmatched balance assigned to snapshot date)</span></h2>
     <p><strong>Total Receivable:</strong> ৳${esc(fmt(aging.totalReceivable))} —
       0–30: ৳${esc(fmt(aging.buckets['0-30']))},
       31–60: ৳${esc(fmt(aging.buckets['31-60']))},
       61–90: ৳${esc(fmt(aging.buckets['61-90']))},
-      90+: ৳${esc(fmt(aging.buckets['90+']))}</p>
-    <table><thead><tr><th>Customer / Rank</th><th>Billed</th><th>Returns</th><th>Net Billed</th><th>Paid</th><th>Bill Count</th><th>Last Purchase</th><th>Due</th><th>Due Invoices</th><th>Oldest Age</th><th>0–30</th><th>31–60</th><th>61–90</th><th>90+</th><th>Last Payment</th></tr></thead><tbody>
+      ৯১+ (>৯০ দিন): ৳${esc(fmt(aging.buckets['90+']))}</p>
+    <table><thead><tr><th>Customer / Rank</th><th>Billed</th><th>Returns</th><th>Net Billed</th><th>Paid</th><th>Bill Count</th><th>Last Purchase</th><th>Due</th><th>Due Invoices</th><th>Oldest Age</th><th>0–30</th><th>31–60</th><th>61–90</th><th>91+ (&gt;90)</th><th>Last Payment</th></tr></thead><tbody>
       ${aging.customers.map(c => `<tr><td>${esc(c.name)}<br><span class="muted">${esc(c.rankLabel)} · ${esc(c.rankScore)} · ${esc(c.rankReasons.join(' · '))}${c.isRiskWatch ? ' · Risk watch (not blacklisted)' : ''}</span></td><td class="num">৳${esc(fmt(c.totalBilled))}</td><td class="num">৳${esc(fmt(c.customerReturnAmount))}</td><td class="num">৳${esc(fmt(c.netBilled))}</td><td class="num">৳${esc(fmt(c.totalPaid))}</td><td class="num">${esc(c.purchaseCount)}</td><td>${esc(c.lastPurchaseDate || '')}</td><td class="num">৳${esc(fmt(c.due))}</td><td class="num">${esc(c.dueInvoiceCount)}</td><td>${esc(c.oldestUnpaidAgeDays ?? '')} ${c.oldestUnpaidAgeDays === null ? '' : 'days'}</td><td class="num">৳${esc(fmt(c.buckets['0-30']))}</td><td class="num">৳${esc(fmt(c.buckets['31-60']))}</td><td class="num">৳${esc(fmt(c.buckets['61-90']))}</td><td class="num">৳${esc(fmt(c.buckets['90+']))}</td><td>${esc(c.lastPaymentDate || '')}${c.lastPaymentAmount === null ? '' : ` · ৳${esc(fmt(c.lastPaymentAmount))}`}</td></tr>`).join('') || '<tr><td colspan="15">কোনো গ্রাহক নেই</td></tr>'}
     </tbody></table>
     <h2>Supplier Payable & Purchases</h2>
@@ -956,7 +962,8 @@ function renderAnaBody() {
   const expenseCategoryTotal = round2(expenseCategoryList.reduce((sum, [, amount]) => sum + amount, 0));
   const purchaseSupplierTotal = round2(purchaseSupplierListAll.reduce((sum, [, value]) => sum + value.total, 0));
   const periodNetPL = buildPeriodNetPLReport(from, to);
-  const customerAging = buildCustomerAgingReport(to);
+  const agingAsOfDate = todayStr();
+  const customerAging = buildCustomerAgingReport(agingAsOfDate);
   const supplierPurchaseReport = buildSupplierPurchaseReport(from, to);
   const allowedReportTabs = ['all', 'sales', 'pnl', 'due', 'stock'];
   const analyticsReportTab = allowedReportTabs.includes(APP_STATE.analyticsReportTab) ? APP_STATE.analyticsReportTab : 'all';
@@ -1072,7 +1079,7 @@ function renderAnaBody() {
     ${showPnlReport ? `
     <section class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 mb-4">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-scale-balanced text-brand mr-1"></i> পিরিয়ড নেট লাভ-ক্ষতি</h5>
-        <p class="text-[11px] text-slate-400 mb-3">${esc(from)} — ${esc(to)}</p>
+        <p class="text-[11px] text-slate-400 mb-3">${esc(from)} — ${esc(to)} · ওষুধ/non-service বিক্রয়ভিত্তিক; service revenue বাদ, manual income অন্তর্ভুক্ত</p>
         ${[
           ['মোট বিক্রয় (Gross Sales)', periodNetPL.grossSalesRevenue, 'text-slate-700 dark:text-slate-200'],
           ['বিয়োগ: কাস্টমার রিটার্ন', -periodNetPL.customerReturnAmount, 'text-red-600'],
@@ -1100,13 +1107,13 @@ function renderAnaBody() {
     <section class="grid grid-cols-1 xl:grid-cols-2 gap-4 mb-4">
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 min-w-0">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-user-clock text-brand mr-1"></i> কাস্টমার বকেয়া, এজিং ও র‍্যাঙ্কিং</h5>
-        <p class="text-[11px] text-slate-400 mb-3">এজিং invoice/opening entry-এর তারিখ থেকে; নির্দিষ্ট contractual due date নেই। FIFO allocation বর্তমান customer.due-এর সাথে reconcile করা।</p>
+        <p class="text-[11px] text-slate-400 mb-3">আজ ${esc(agingAsOfDate)}-এর current customer.due snapshot; FIFO age invoice/opening entry থেকে, contractual due date নয়। লোড করা lot-এর সাথে অমিল বকেয়া snapshot date-এ ধরা হয় এবং ০–৩০ দিনে দেখানো হয়।</p>
         <div class="text-lg font-extrabold font-mono text-red-600 mb-3">৳${fmt(customerAging.totalReceivable)}</div>
         ${[
           ['০–৩০ দিন', customerAging.buckets['0-30']],
           ['৩১–৬০ দিন', customerAging.buckets['31-60']],
           ['৬১–৯০ দিন', customerAging.buckets['61-90']],
-          ['৯০+ দিন', customerAging.buckets['90+']],
+          ['৯১+ দিন (>৯০ দিন)', customerAging.buckets['90+']],
         ].map(([label, value]) => `
           <div class="flex justify-between gap-3 text-xs py-1"><span class="text-slate-500">${label}</span><span class="font-mono font-bold">৳${fmt(value)}</span></div>`).join('')}
         <div class="flex flex-wrap gap-2 border-t border-slate-200 dark:border-slate-700 pt-3 mt-3">
@@ -1115,7 +1122,7 @@ function renderAnaBody() {
               <option value="all" ${customerFilter === 'all' ? 'selected' : ''}>সব</option>
               <option value="positive" ${customerFilter === 'positive' ? 'selected' : ''}>Positive</option>
               <option value="vip" ${customerFilter === 'vip' ? 'selected' : ''}>VIP</option>
-              <option value="risk" ${customerFilter === 'risk' ? 'selected' : ''}>Risk / blacklist watch</option>
+              <option value="risk" ${customerFilter === 'risk' ? 'selected' : ''}>Risk Watch (blacklist নয়)</option>
               <option value="negative" ${customerFilter === 'negative' ? 'selected' : ''}>Negative</option>
             </select>
           </label>
@@ -1128,7 +1135,7 @@ function renderAnaBody() {
             </select>
           </label>
         </div>
-        <p class="text-[10px] text-slate-400 mt-2">স্কোর ০–১০০: লোড করা গ্রাহকদের মধ্যে রিটার্ন-সমন্বিত বিক্রয়মূল্য ২৫, ক্রয়-নিয়মিততা ২০, সাম্প্রতিকতা ১৫, পরিশোধ অনুপাত ৪০; বাকি ও aged due-তে পয়েন্ট কমে। Positive = score ≥৫৫ ও বাকি নেই; VIP = score ≥৭০, ৩+ বিল, শেষ ক্রয় ৯০ দিনের মধ্যে, বাকি নেই। Negative-এ score &lt;৪০ বা Risk watch ধরা হয়। উচ্চ বাকি = ৳৫,০০০+ অথবা নিট বিলের ≥২৫%; Risk watch-এ ৬০+ দিনের বাকি বা বাকি থাকা অবস্থায় ৯০ দিনে আদায় না থাকাও অন্তর্ভুক্ত। এটি blacklist নয়, শুধু পর্যালোচনার সংকেত।</p>
+        <p class="text-[10px] text-slate-400 mt-2">স্কোর ০–১০০: লোড করা গ্রাহকদের মধ্যে রিটার্ন-সমন্বিত বিক্রয়মূল্য ২৫, ক্রয়-নিয়মিততা ২০, সাম্প্রতিকতা ১৫, পরিশোধ অনুপাত ৪০; বাকি ও aged due-তে পয়েন্ট কমে। Positive = score ≥৫৫ ও বাকি নেই; VIP = score ≥৭০, ৩+ বিল, শেষ ক্রয় ৯০ দিনের মধ্যে, বাকি নেই। Negative-এ score &lt;৪০ বা in-memory Risk Watch ধরা হয়। ৬০+ বকেয়া মানে বয়স ≥৬০ দিন; ৯০+ bucket মানে ৯০ দিনের বেশি (৯১+ দিন)। Risk Watch শুধুই in-memory review alert—এটি persisted blacklist নয়।</p>
 
         <div class="md:hidden max-h-[34rem] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
           ${customerRows.length ? customerRows.map(customer => {
@@ -1154,7 +1161,7 @@ function renderAnaBody() {
                 <span class="text-slate-500">শেষ আদায় <b class="text-slate-700 dark:text-slate-200">${customer.lastPaymentDate ? `${esc(customer.lastPaymentDate)} · ৳${fmt(customer.lastPaymentAmount || 0)}` : 'নেই'}</b></span>
               </div>
               <div class="grid grid-cols-4 gap-1 mt-3 text-center text-[9px]">
-                ${[['0–30', '0-30'], ['31–60', '31-60'], ['61–90', '61-90'], ['90+', '90+']].map(([label, key]) => `<div class="rounded bg-slate-50 dark:bg-slate-900/30 px-1 py-1"><div class="text-slate-400">${label}</div><b class="font-mono text-slate-600 dark:text-slate-300">৳${fmt(customer.buckets[key])}</b></div>`).join('')}
+                ${[['0–30', '0-30'], ['31–60', '31-60'], ['61–90', '61-90'], ['91+ (>90)', '90+']].map(([label, key]) => `<div class="rounded bg-slate-50 dark:bg-slate-900/30 px-1 py-1"><div class="text-slate-400">${label}</div><b class="font-mono text-slate-600 dark:text-slate-300">৳${fmt(customer.buckets[key])}</b></div>`).join('')}
               </div>
               <div class="text-[10px] text-slate-400 mt-2">${esc(customer.rankReasons.join(' · '))}${customer.oldestInvoiceDate ? ` · ${esc(customer.oldestInvoiceDate)} থেকে` : ''}</div>
             </article>`;
@@ -1329,7 +1336,7 @@ function renderAnaBody() {
       <div class="flex flex-wrap justify-between items-start gap-2 mb-4">
         <div>
           <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200"><i class="fa-solid fa-hourglass-half text-amber-500 mr-1"></i> Dead Stock ও Slow-Moving ব্যবস্থাপনা</h5>
-          <p class="text-[11px] text-slate-400 mt-1">শুধু বর্তমান স্টক থাকা ওষুধ; লোড করা বিক্রয় ইতিহাস ও শেষ বিক্রির তারিখ থেকে হিসাব। Dead Stock = কখনো বিক্রি হয়নি, Dead সীমা অতিক্রান্ত, বা মেয়াদোত্তীর্ণ; Slow-Moving = গত ৩০ দিন+ অবিক্রিত অথবা stock coverage ৬০ দিনের বেশি।</p>
+          <p class="text-[11px] text-slate-400 mt-1">বর্তমান inventory snapshot; velocity নির্বাচিত ${esc(from)}–${esc(to)} সময়কালের, last-sold age আজ পর্যন্ত। “Never sold” মানে লোড করা ইতিহাসে বিক্রি নেই। Dead Stock = loaded history-তে কখনো বিক্রি হয়নি, Dead সীমা ≥দিন, বা মেয়াদোত্তীর্ণ; Slow-Moving = সর্বশেষ বিক্রির ≥৩০ দিন, অথবা stock coverage ৬০ দিনের বেশি।</p>
         </div>
       </div>
 

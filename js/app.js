@@ -38,9 +38,11 @@ function updateConnBadge(isOnline) {
 async function initApp() {
   setLoadingMessage('ডেটা লোড হচ্ছে...');
   updateConnBadge(navigator.onLine);
-  initSyncDB().catch(err => console.warn('SyncDB init ব্যর্থ:', err));
-  initSyncEngine(); // ✅ ফিক্স (ধাপ ১২): আগে এই কলটাই ছিল না, তাই অফলাইন
-                     // queue নেট ফিরলেও কখনো স্বয়ংক্রিয়ভাবে সিঙ্ক হতো না।
+  try {
+    await initSyncDB();
+  } catch (err) {
+    console.warn('SyncDB init ব্যর্থ:', err);
+  }
   try {
     const data = await apiGetCompleteData();
     if (!data.success) {
@@ -49,6 +51,7 @@ async function initApp() {
     }
     Object.assign(APP_STATE, data);
     APP_STATE.incomes = APP_STATE.incomes || [];
+    initSyncEngine();
   } catch (err) {
     showFatalError('initApp() এ সমস্যা:\n' + err.message);
     return;
@@ -428,7 +431,7 @@ function goTab(tabId, opts = {}) {
   closeSidebar();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 
-  // ট্যাব-নির্দিষ্ট রেন্ডার হুক — এখন শুধু dashboard ছিল , পরে বাকিগুলো যোগ হয়েছে 
+  // ট্যাব-নির্দিষ্ট রেন্ডার হুক — এখন শুধু dashboard ছিল , পরে বাকিগুলো যোগ হয়েছে
   // ট্যাব-নির্দিষ্ট রেন্ডার হুক
 
   // ট্যাব-নির্দিষ্ট রেন্ডার হুক

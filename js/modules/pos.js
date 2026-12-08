@@ -593,7 +593,7 @@ async function submitPOSSale() {
       refreshSyncBadge();
       openReceiptModal('sale', sale);
     } else {
-      finalItems.filter(item => !item.isService).forEach(item => deductStockFEFO(item.medId, item.qty));
+      finalItems.filter(item => !item.isService).forEach(item => deductStockFEFO(item.medId, item.qty, sale.date));
       if (customer) applyCustomerDueChange(custId, due, cashPaid);
       APP_STATE.sales.push(sale);
       toast(res.message, 's');
@@ -633,17 +633,21 @@ function resetPOS() {
 // ────────────────────────────────────────────────────────────
 // STOCK DEDUCTION — FEFO (লোকাল APP_STATE আয়না, Firestore-এর মতোই লজিক)
 // ────────────────────────────────────────────────────────────
-function deductStockFEFO(medId, qty) {
+function deductStockFEFO(medId, qty, saleDate = todayStr()) {
   const inv = APP_STATE.inventory.find(m => m.medId === medId);
   if (!inv) return;
-  inv.batches.sort((a, b) => compareBatchExpiry(a, b, 'asc')); // ✅ ধাপ ৩১ ফিক্স
+  const eligibleBatches = inv.batches
+    .filter(batch => !isBatchExpiredBeforeDate(batch.expiry, saleDate))
+    .sort((a, b) => compareBatchExpiry(a, b, 'asc'));
+  if (eligibleBatches.reduce((sum, batch) => sum + (Number(batch.stock) || 0), 0) < qty) return false;
   let remaining = qty;
-  for (const b of inv.batches) {
+  for (const b of eligibleBatches) {
     if (remaining <= 0) break;
     const take = Math.min(b.stock, remaining);
     b.stock -= take;
     remaining -= take;
   }
+  inv.batches.sort((a, b) => compareBatchExpiry(a, b, 'asc'));
   inv.batches = inv.batches.filter(b => b.stock > 0);
   inv.totalStock = inv.batches.reduce((a, b) => a + b.stock, 0);
   inv.costValue = round2(inv.batches.reduce((a, b) => a + b.cost * b.stock, 0));
@@ -652,6 +656,7 @@ function deductStockFEFO(medId, qty) {
   const med = APP_STATE.medicines.find(m => m.id === medId);
   const reorderLevel = med?.reorderLevel || APP_STATE.lowStockLevel || 10;
   inv.status = inv.totalStock === 0 ? 'out' : inv.totalStock <= reorderLevel ? 'low' : 'ok';
+  return true;
 }
 
 // ────────────────────────────────────────────────────────────

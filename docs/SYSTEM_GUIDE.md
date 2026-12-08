@@ -246,3 +246,9 @@ Priority 4 analytics foundation হিসেবে নিচের fields ইত
 - **স্টক হেলথ, এক্সপায়ারি ও ভেলোসিটি রি-অর্ডার (`v60`–`v64`):** Dead/Slow stock ও expiry filter, velocity-ভিত্তিক reorder quantity এবং Dashboard/Analytics-এর প্রাথমিক layout পরিমার্জন।
 - **পিরিয়ড নেট P&L, কাস্টমার FIFO এজিং, সাপ্লায়ার সামারি ও এক্সপোর্ট (`v65`):** Net revenue, net COGS, gross profit, manual income, operating expense ও supplier write-off সমন্বয়ে period net P&L; `0–30`, `31–60`, `61–90` ও `90+` দিনের FIFO aging; supplier payable/purchase/return summary; এবং reusable CSV ও print export।
 - **স্মার্ট ড্যাশবোর্ড/অ্যানালাইসিস ভিউ, ট্যাব আইসোলেশন ও কাস্টমার র‍্যাংকিং (`v66`–`v67`):** একীভূত toolbar, Executive Summary, mobile stock card, Dashboard ও Analytics tab/section isolation (`dashboard-balance` ও `dashboard-stock` পৃথক ID এবং `hidden` toggle), বিস্তারিত due tracking (বাকি invoice সংখ্যা, সর্বশেষ payment ও পুরনো বকেয়ার বয়স), এবং in-memory positive/negative ranking, VIP ও risk/blacklist watch। এসব পরিবর্তনে অতিরিক্ত Firestore read নেই; POS/FEFO/write boundary অপরিবর্তিত।
+
+## ৬. v69 পরিবর্তনের সারাংশ
+
+- **POS FEFO ও রিটার্ন সুরক্ষা:** বিক্রির তারিখের আগে মেয়াদ শেষ হওয়া batch থেকে stock আর deduct হয় না; customer return-এ service line বাদ, transaction-এ invoice/আগের return quantity ও বর্তমান due যাচাই, এবং supplier return-এ অপর্যাপ্ত batch stock reject হয়। Return submit-এ যাচাইয়ের জন্য মূল invoice ও সংশ্লিষ্ট return records পড়া হয়; report/tab render-এ নতুন read যোগ হয়নি।
+- **Startup sync ও রিপোর্ট semantics:** offline sync queue চালুর আগে initial `APP_STATE` hydration সম্পন্ন হয়। Analytics-এর from–to P&L/ক্রয় সময়কাল থেকে আলাদা আজকের current due snapshot, FIFO aging-এর ৬০+ ও ৯১+ boundary, unmatched balance-এর snapshot-date attribution, এবং in-memory Risk Watch (persisted blacklist নয়) স্পষ্ট করা হয়েছে।
+- **Release metadata:** `APP_CONFIG.version`, changelog ও Service Worker cache `v69`-এ bump করা হয়েছে।

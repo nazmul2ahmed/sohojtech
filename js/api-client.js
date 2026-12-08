@@ -494,7 +494,7 @@ async function queueSupplierAddOffline(payload) {
 // ────────────────────────────────────────────────────────────
 // SALE (POS)
 // ────────────────────────────────────────────────────────────
-function computeFEFODeduction(invData, qty) {
+function computeFEFODeduction(invData, qty, saleDate = todayStr()) {
   const batches = (invData.batches || []).map(b => ({ ...b }));
   batches.sort((a, b) => compareBatchExpiry(a, b, 'asc')); // ✅ ধাপ ৩১ ফিক্স
   let remaining = qty;
@@ -503,6 +503,7 @@ function computeFEFODeduction(invData, qty) {
 
   for (const b of batches) {
     if (remaining <= 0) break;
+    if (isBatchExpiredBeforeDate(b.expiry, saleDate)) continue;
     const take = Math.min(b.stock, remaining);
     if (take > 0) {
       totalCost += take * (b.cost || 0);
@@ -605,8 +606,8 @@ async function apiSubmitSale(sale, opts = {}) {
       for (let i = 0; i < inventoryGroups.length; i++) {
         const group = inventoryGroups[i], invDoc = invDocs[i];
         if (!invDoc.exists) throw new Error(`"${group.items[0].name}" ইনভেন্টরিতে পাওয়া যায়নি।`);
-        const result = computeFEFODeduction(invDoc.data(), group.qty);
-        if (!result) throw new Error(`"${group.items[0].name}" স্টক অপর্যাপ্ত।`);
+        const result = computeFEFODeduction(invDoc.data(), group.qty, sale.date);
+        if (!result) throw new Error(`"${group.items[0].name}" মেয়াদোত্তীর্ণ ব্যাচ বাদে স্টক অপর্যাপ্ত।`);
 
         let batchIndex = 0;
         let remainingBatchQty = result.consumedBatches[0]?.qty || 0;
@@ -876,15 +877,26 @@ async function apiDeletePurchase(purchase) {
 async function apiSubmitCustomerReturn(returnDoc, custId, custDueReduction, opts = {}) {
   const isRetry = !!opts.isRetry;
   if (!returnDoc.createdByUid) returnDoc.createdByUid = APP_STATE.currentUser?.uid || null; // ✅ [Track A]
+  const dueReduction = Number(custDueReduction || 0);
+  if (!Number.isFinite(dueReduction) || dueReduction < 0
+    || (returnDoc.refundMethod === 'বাকি সমন্বয়' ? dueReduction <= 0 : dueReduction !== 0)) {
+    return { success: false, message: 'রিটার্নের বকেয়া সমন্বয়ের তথ্য সঠিক নয়।' };
+  }
   if (!navigator.onLine) {
     if (isRetry) return { success: false, message: 'এখনো অফলাইন — পরের সাইকেলে আবার চেষ্টা হবে।' };
     return await queueCustomerReturnOffline({ returnDoc, custId, custDueReduction });
   }
 
   try {
+    if (!returnDoc.refId || !Array.isArray(returnDoc.items) || !returnDoc.items.length
+      || returnDoc.items.some(item => !item.medId || !(Number(item.qty) > 0))) {
+      return { success: false, message: 'রিটার্নে বৈধ ওষুধের তথ্য পাওয়া যায়নি।' };
+    }
     const uniqueMedIds = [...new Set(returnDoc.items.map(i => i.medId))];
     const invRefs = uniqueMedIds.map(id => userCol('inventory').doc(id));
     const custRef = custDueReduction > 0 ? userCol('customers').doc(custId) : null;
+    const saleRef = userCol('sales').doc(returnDoc.refId);
+    const priorReturnsQuery = userCol('returns').where('refId', '==', returnDoc.refId);
     const retRef = userCol('returns').doc(returnDoc.returnId);
 
     await withTimeout(fbDb.runTransaction(async (tx) => {
@@ -892,9 +904,49 @@ async function apiSubmitCustomerReturn(returnDoc, custId, custDueReduction, opts
       const existingRetDoc = await tx.get(retRef);
       if (existingRetDoc.exists) return;
 
+      const [saleDoc, priorReturnsSnapshot] = await Promise.all([
+        tx.get(saleRef),
+        priorReturnsQuery.get(),
+      ]);
+      if (!saleDoc.exists) throw new Error('মূল বিক্রয় ইনভয়েস পাওয়া যায়নি।');
+      const priorReturnDocs = await Promise.all(priorReturnsSnapshot.docs.map(doc => tx.get(doc.ref)));
       const invDocs = await Promise.all(invRefs.map(r => tx.get(r)));
       const custDoc = custRef ? await tx.get(custRef) : null;
       const currentBalance = await readCashBalance(tx);
+
+      const soldQtyByMedId = new Map();
+      (saleDoc.data().items || []).forEach(item => {
+        if (!item || item.isService === true || !item.medId) return;
+        soldQtyByMedId.set(item.medId, (soldQtyByMedId.get(item.medId) || 0) + (Number(item.qty) || 0));
+      });
+      const returnedQtyByMedId = new Map();
+      priorReturnDocs.forEach(doc => {
+        const priorReturn = doc.data();
+        if (!priorReturn || priorReturn.returnType !== 'customer') return;
+        (priorReturn.items || []).forEach(item => {
+          if (!item || !item.medId) return;
+          returnedQtyByMedId.set(item.medId, (returnedQtyByMedId.get(item.medId) || 0) + (Number(item.qty) || 0));
+        });
+      });
+      (APP_STATE.pendingReturns || []).forEach(priorReturn => {
+        if (!priorReturn || priorReturn.returnType !== 'customer'
+          || priorReturn.refId !== returnDoc.refId || priorReturn.returnId === returnDoc.returnId) return;
+        (priorReturn.items || []).forEach(item => {
+          if (!item || !item.medId) return;
+          returnedQtyByMedId.set(item.medId, (returnedQtyByMedId.get(item.medId) || 0) + (Number(item.qty) || 0));
+        });
+      });
+      const requestedQtyByMedId = new Map();
+      returnDoc.items.forEach(item => {
+        requestedQtyByMedId.set(item.medId, (requestedQtyByMedId.get(item.medId) || 0) + Number(item.qty));
+      });
+      requestedQtyByMedId.forEach((qty, medId) => {
+        const availableQty = (soldQtyByMedId.get(medId) || 0) - (returnedQtyByMedId.get(medId) || 0);
+        if (qty > availableQty) {
+          const item = returnDoc.items.find(row => row.medId === medId);
+          throw new Error(`"${item?.name || medId}" ফেরতযোগ্য সীমা অতিক্রম করেছে (বাকি: ${Math.max(0, availableQty)}টি)।`);
+        }
+      });
 
       const invMap = {};
       uniqueMedIds.forEach((id, idx) => { invMap[id] = { ref: invRefs[idx], data: invDocs[idx].exists ? { ...invDocs[idx].data() } : null, medId: id }; });
@@ -906,7 +958,14 @@ async function apiSubmitCustomerReturn(returnDoc, custId, custDueReduction, opts
 
       let custFields = null;
       if (custRef && custDoc && custDoc.exists) {
-        custFields = { due: round2((custDoc.data().due || 0) - custDueReduction) };
+        const currentDue = round2(Number(custDoc.data().due) || 0);
+        const roundedDueReduction = round2(dueReduction);
+        if (roundedDueReduction > currentDue) {
+          throw new Error('বর্তমান বকেয়ার চেয়ে বেশি সমন্বয় করা যাবে না।');
+        }
+        custFields = { due: round2(currentDue - roundedDueReduction) };
+      } else if (custDueReduction > 0) {
+        throw new Error('গ্রাহকের বকেয়া রেকর্ড পাওয়া যায়নি; রিটার্ন সমন্বয় করা যায়নি।');
       }
 
       tx.set(retRef, returnDoc);
@@ -977,6 +1036,7 @@ async function apiSubmitSupplierReturn(returnDoc, supId, supPayableReduction, op
           batches.sort((a, b) => compareBatchExpiry(a, b, 'desc'));
           let remaining = item.qty;
           batches = batches.map(b => { if (remaining <= 0) return b; const take = Math.min(b.stock, remaining); remaining -= take; return { ...b, stock: b.stock - take }; });
+          if (remaining > 0) throw new Error(`"${item.name}" — ব্যাচে পর্যাপ্ত স্টক নেই (আরও ${remaining}টি অনুপস্থিত)।`);
         }
         e.data.batches = batches.filter(b => b.stock > 0);
       });
