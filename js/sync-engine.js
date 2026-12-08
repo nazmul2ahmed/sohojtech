@@ -106,8 +106,19 @@ function getSyncTypeApiMap() {
   return map;
 }
 
+let _quotaBackoffUntil = 0;
+
+function isQuotaError(errOrMsg) {
+  const code = typeof errOrMsg === 'object' && errOrMsg ? (errOrMsg.code || '') : '';
+  const text = typeof errOrMsg === 'object' && errOrMsg
+    ? `${errOrMsg.code || ''} ${errOrMsg.message || ''}`
+    : String(errOrMsg || '');
+  return code === 'resource-exhausted' || /resource-exhausted|quota/i.test(text);
+}
+
 async function processPendingQueue() {
   if (!navigator.onLine) return;
+  if (Date.now() < _quotaBackoffUntil) return;
   const all = await getPendingWrites();
   // ✅ ধাপ ২০: 'queued' সবসময় প্রসেস হবে (নতুন বা ম্যানুয়াল রিট্রাই থেকে আসা)।
   // 'failed' শুধু backoff-window পার হলে এবং attempt-cap-এর নিচে থাকলেই
@@ -140,12 +151,14 @@ async function attemptSync(entry) {
       typeInfo.applyFn(entry); // ✅ dispatch — প্রতিটা টাইপের নিজস্ব state-apply লজিক
       await removePendingWrite(entry.tempId);
     } else {
-      await markFailed(entry.tempId, res.message || 'সিঙ্ক ব্যর্থ');
+      await if (isQuotaError(res.message)) _quotaBackoffUntil = Date.now() + 10 * 60 * 1000;
+        markFailed(entry.tempId, res.message || 'সিঙ্ক ব্যর্থ');
     }
   } catch (err) {
     // ⚠️ NOTE: humanizeError() এই ফাইলে define করা নেই — অন্য ফাইলে
     // সংজ্ঞায়িত আছে কিনা কনফার্ম করা দরকার, নাহলে এই লাইনে রানটাইম এরর হবে।
-    await markFailed(entry.tempId, humanizeError(err));
+    await if (isQuotaError(err)) _quotaBackoffUntil = Date.now() + 10 * 60 * 1000;
+      markFailed(entry.tempId, humanizeError(err));
   }
 }
 

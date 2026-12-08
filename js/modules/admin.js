@@ -1,6 +1,13 @@
 'use strict';
 
 let adminUsersUnsub = null;
+
+function stopAdminUsersListener() {
+  if (adminUsersUnsub) {
+    adminUsersUnsub();
+    adminUsersUnsub = null;
+  }
+}
 const SUB_DURATIONS = [{ label: '১ মাস', days: 30 }, { label: '৩ মাস', days: 90 }, { label: '৬ মাস', days: 180 }, { label: '১ বছর', days: 365 }];
 
 function renderAdminModule() {
@@ -32,9 +39,9 @@ function renderAdminModule() {
   adminUsersUnsub = fbDb.collection('users').orderBy('createdAt', 'desc').onSnapshot((snap) => {
     APP_STATE.adminUsers = snap.docs.map(d => ({ uid: d.id, ...d.data() }));
     renderAdminUserList();
-  }, (err) => { 
+  }, (err) => {
     const listEl = document.getElementById('admin-user-list');
-    if (listEl) listEl.innerHTML = `<div class="px-5 py-6 text-center text-red-500 text-xs">লোড ব্যর্থ: ${esc(err.message)}</div>`; 
+    if (listEl) listEl.innerHTML = `<div class="px-5 py-6 text-center text-red-500 text-xs">লোড ব্যর্থ: ${esc(err.message)}</div>`;
   });
 }
 

@@ -316,8 +316,14 @@ async function saveMedicine(medId) {
       const res = await apiUpdateMedicine(medId, { brand, generic, doseForm, strength, manufacturer, category, unit, reorderLevel, preferredSupplierId, preferredRepId });
       if (!res.success) { showErr(res.message); btn.disabled = false; btn.textContent = 'সংরক্ষণ করুন'; return; }
 
-      await apiUpdateInventoryFields(medId, { brand, doseForm, strength });
-
+      const prevMed = APP_STATE.medicines.find(m => m.id === medId);
+      const invFieldsChanged = !prevMed
+        || prevMed.brand !== brand
+        || (prevMed.doseForm || '') !== (doseForm || '')
+        || (prevMed.strength || '') !== (strength || '');
+      if (invFieldsChanged) {
+        await apiUpdateInventoryFields(medId, { brand, doseForm, strength });
+      }
       const med = APP_STATE.medicines.find(m => m.id === medId);
       Object.assign(med, { brand, generic, doseForm, strength, manufacturer, category, unit, reorderLevel, preferredSupplierId, preferredRepId });
       const inv = APP_STATE.inventory.find(i => i.medId === medId);
