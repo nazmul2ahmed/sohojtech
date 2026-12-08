@@ -1010,10 +1010,6 @@ async function saveChamberVisit(sendToPos) {
     const address = (document.getElementById("chamber-address")?.value || "").trim();
     const vitals = (document.getElementById("chamber-vitals")?.value || "").trim();
     const diagnosis = (document.getElementById("chamber-diagnosis")?.value || "").trim();
-    const status = chamberVisitStatus({ status: document.getElementById("chamber-status")?.value });
-    const address = (document.getElementById("chamber-address")?.value || "").trim();
-    const vitals = (document.getElementById("chamber-vitals")?.value || "").trim();
-    const diagnosis = (document.getElementById("chamber-diagnosis")?.value || "").trim();
     const note = document.getElementById('chamber-note').value.trim();
   const followUpDate = document.getElementById('chamber-followup').value;
   const feeText = document.getElementById('chamber-fee').value.trim();
