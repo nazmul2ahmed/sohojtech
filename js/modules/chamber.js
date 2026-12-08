@@ -21,6 +21,8 @@ const CHAMBER_NOTE_CHIPS = {
   home_service: ['Saline', 'Cannulation', 'Wound Dressing', 'Stitch/Stapler Removal', 'Catheter/NG Tube', 'Diabetic Foot Care'],
 };
 
+function getChamberOrgName(){const st=(typeof APP_STATE!=="undefined"&&APP_STATE)||{};const n=String(st.pharmacyName||"").trim();return n||"Talukdar Chikitsaloy";}
+
 function chamberServiceDomain(visit) {
   return visit.serviceDomain || (visit.category === 'HomeCare' ? 'home_service' : 'chamber');
 }
@@ -65,7 +67,7 @@ function renderChamberModule() {
         <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-4">
           <i class="fa-solid fa-notes-medical text-brand mr-1"></i> দ্রুত ভিজিট এন্ট্রি
         </h3>
-        <p class="text-[11px] text-slate-400 -mt-3 mb-3">Talukdar Chikitsaloy · Chamber, Ortho, Procedure &amp; HomeCare</p>
+        <p id="chamber-org-subtitle" class="text-[11px] text-slate-400 -mt-3 mb-3">${esc(getChamberOrgName())} · Chamber, Ortho, Procedure &amp; HomeCare</p>
         <div id="chamber-edit-lock" class="hidden text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 rounded-lg px-3 py-2 mb-3"></div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="sm:col-span-2">
@@ -566,7 +568,7 @@ function printChamberPrescription(visitId) {
   const printWindow = window.open('', '_blank', 'width=800,height=600');
   if (!printWindow) return toast('Print popup ব্লক হয়েছে।', 'w');
   printWindow.document.write(`<!doctype html><html><head><title>Prescription</title><style>body{font-family:sans-serif;padding:24px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:8px;text-align:left;font-size:13px}</style></head><body>
-    <h2>Talukdar Chikitsaloy</h2><p><strong>${esc(visit.name || '')}</strong> · বয়স ${esc(visit.age || 0)} · ফোন ${esc(visit.phone || '')}</p>
+    <h2>${esc(getChamberOrgName())}</h2><p><strong>${esc(visit.name || '')}</strong> · বয়স ${esc(visit.age || 0)} · ফোন ${esc(visit.phone || '')}</p>
     <p>তারিখ: ${esc(visit.date || '')} · ধরন: ${esc(chamberServiceDomain(visit) === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার')} · বিভাগ: ${esc(visit.category || '')}</p>
     <table><thead><tr><th>#</th><th>ওষুধ/আইটেম</th><th>ডোজ/ফ্রিকোয়েন্সি/সময়</th><th>নির্দেশনা</th></tr></thead><tbody>${rows}</tbody></table>
   </body></html>`);
