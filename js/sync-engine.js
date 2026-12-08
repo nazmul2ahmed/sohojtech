@@ -157,7 +157,7 @@ async function attemptSync(entry) {
   } catch (err) {
     // ⚠️ NOTE: humanizeError() এই ফাইলে define করা নেই — অন্য ফাইলে
     // সংজ্ঞায়িত আছে কিনা কনফার্ম করা দরকার, নাহলে এই লাইনে রানটাইম এরর হবে।
-    await if (isQuotaError(err)) _quotaBackoffUntil = Date.now() + 10 * 60 * 1000;
+    if (isQuotaError(err)) _quotaBackoffUntil = Date.now() + 10 * 60 * 1000;
       markFailed(entry.tempId, humanizeError(err));
   }
 }
