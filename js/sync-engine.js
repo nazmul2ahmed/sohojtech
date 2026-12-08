@@ -151,8 +151,8 @@ async function attemptSync(entry) {
       typeInfo.applyFn(entry); // ✅ dispatch — প্রতিটা টাইপের নিজস্ব state-apply লজিক
       await removePendingWrite(entry.tempId);
     } else {
-      await if (isQuotaError(res.message)) _quotaBackoffUntil = Date.now() + 10 * 60 * 1000;
-        markFailed(entry.tempId, res.message || 'সিঙ্ক ব্যর্থ');
+      if (isQuotaError(res.message)) _quotaBackoffUntil = Date.now() + 10 * 60 * 1000;
+        await markFailed(entry.tempId, res.message || 'সিঙ্ক ব্যর্থ');
     }
   } catch (err) {
     // ⚠️ NOTE: humanizeError() এই ফাইলে define করা নেই — অন্য ফাইলে
