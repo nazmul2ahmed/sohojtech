@@ -104,6 +104,10 @@ function renderChamberModule() {
               <option value="HomeCare">HomeCare</option>
             </select>
           </div>
+            <div><label class="block text-xs font-semibold text-slate-500 mb-1">স্ট্যাটাস</label><select id="chamber-status" onchange="this.dataset.manualTouch='1'" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"><option value="Completed">সম্পন্ন (Completed)</option><option value="Scheduled">শিডিউলড (Scheduled)</option><option value="Cancelled">বাতিল (Cancelled)</option></select></div>
+            <div class="sm:col-span-2"><label class="block text-xs font-semibold text-slate-500 mb-1">ঠিকানা / হোম ভিজিট লোকেশন</label><input id="chamber-address" type="text" maxlength="300" placeholder="গ্রাম / মহল্লা / বাড়ি বা লোকেশন" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>
+            <div><label class="block text-xs font-semibold text-slate-500 mb-1">ভাইটালস</label><input id="chamber-vitals" type="text" maxlength="200" placeholder="BP, Pulse, Temp, SpO2, RBS" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>
+            <div><label class="block text-xs font-semibold text-slate-500 mb-1">ডায়াগনসিস / প্রসিডিউর</label><input id="chamber-diagnosis" type="text" maxlength="250" placeholder="প্রাথমিক ডায়াগনসিস বা প্রসিডিউর" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>
           <div class="sm:col-span-2">
             <label class="block text-xs font-semibold text-slate-500 mb-1">দ্রুত নোট</label>
             <div id="chamber-note-chips" class="flex flex-wrap gap-1.5 mb-2"></div>
@@ -223,7 +227,9 @@ async function lookupChamberPhone(phone) {
       document.getElementById('chamber-name').value = '';
       document.getElementById('chamber-age').value = '';
     }
-    const addressEl = document.getElementById('chamber-address-reference');
+    const _ae=document.getElementById("chamber-address");if(_ae&&!_ae.value.trim()){const _pv=(newest&&newest.address)||(customer&&customer.address)||"";if(_pv)_ae.value=_pv;}
+      const _ae=document.getElementById("chamber-address");if(_ae&&!_ae.value.trim()){const _pv=(newest&&newest.address)||(customer&&customer.address)||"";if(_pv)_ae.value=_pv;}
+      const addressEl = document.getElementById('chamber-address-reference');
     if (addressEl) addressEl.textContent = customer?.address ? `ঠিকানা (রেফারেন্স): ${customer.address}` : '';
     const hint = document.getElementById('chamber-phone-hint');
     if (hint) hint.textContent = latest.length ? `${latest.length}টি সাম্প্রতিক ভিজিট পাওয়া গেছে` : customer ? 'গ্রাহক তালিকা থেকে মিলেছে' : 'নতুন রোগী';
@@ -255,10 +261,14 @@ function renderChamberNoteChips() {
     .join('');
 }
 
-function onChamberServiceDomainChange(domain) {
-  const category = document.getElementById('chamber-category');
-  if (category && domain === 'home_service') category.value = 'HomeCare';
-  else if (category && category.value === 'HomeCare') category.value = 'General';
+function chamberVisitStatus(v){const x=String((v&&v.status)||"").trim();return ["Scheduled","Completed","Cancelled"].includes(x)?x:"Completed";}
+function chamberStatusLabel(st){const x=chamberVisitStatus({status:st});return x==="Scheduled"?"শিডিউলড":x==="Cancelled"?"বাতিল":"সম্পন্ন";}
+function onChamberServiceDomainChange(domain){
+  const c=document.getElementById("chamber-category");
+  if(c&&domain==="home_service")c.value="HomeCare";
+  else if(c&&c.value==="HomeCare")c.value="General";
+  const e=document.getElementById("chamber-status");
+  if(e&&!chamberEditingVisitId&&!e.dataset.manualTouch)e.value=domain==="home_service"?"Scheduled":"Completed";
   renderChamberNoteChips();
 }
 
@@ -899,6 +909,14 @@ function editChamberVisit(visitId) {
   document.getElementById('chamber-age').value = visit.age || 0;
   document.getElementById('chamber-service-domain').value = chamberServiceDomain(visit);
   document.getElementById('chamber-category').value = CHAMBER_CATEGORIES.includes(visit.category) ? visit.category : 'General';
+  const _st=document.getElementById("chamber-status");if(_st){_st.value=chamberVisitStatus(visit);delete _st.dataset.manualTouch;}
+  const _ad=document.getElementById("chamber-address");if(_ad)_ad.value=visit.address||"";
+  const _vt=document.getElementById("chamber-vitals");if(_vt)_vt.value=visit.vitals||"";
+  const _dg=document.getElementById("chamber-diagnosis");if(_dg)_dg.value=visit.diagnosis||"";
+  const _st=document.getElementById("chamber-status");if(_st){_st.value=chamberVisitStatus(visit);delete _st.dataset.manualTouch;}
+  const _ad=document.getElementById("chamber-address");if(_ad)_ad.value=visit.address||"";
+  const _vt=document.getElementById("chamber-vitals");if(_vt)_vt.value=visit.vitals||"";
+  const _dg=document.getElementById("chamber-diagnosis");if(_dg)_dg.value=visit.diagnosis||"";
   document.getElementById('chamber-note').value = visit.note || '';
   document.getElementById('chamber-followup').value = visit.followUpDate || '';
   document.getElementById('chamber-fee').value = visit.fee || 0;
@@ -946,6 +964,10 @@ function cancelChamberEdit() {
   document.getElementById('chamber-age').value = '';
   document.getElementById('chamber-service-domain').value = 'chamber';
   document.getElementById('chamber-category').value = 'Ortho';
+  const _st=document.getElementById("chamber-status");if(_st){_st.value="Completed";delete _st.dataset.manualTouch;}
+  ["chamber-address","chamber-vitals","chamber-diagnosis"].forEach(id=>{const el=document.getElementById(id);if(el)el.value="";});
+  const _st=document.getElementById("chamber-status");if(_st){_st.value="Completed";delete _st.dataset.manualTouch;}
+  ["chamber-address","chamber-vitals","chamber-diagnosis"].forEach(id=>{const el=document.getElementById(id);if(el)el.value="";});
   document.getElementById('chamber-note').value = '';
   document.getElementById('chamber-followup').value = '';
   chamberPrescriptionDraft = [];
@@ -988,7 +1010,15 @@ async function saveChamberVisit(sendToPos) {
   const age = ageText ? Number(ageText) : 0;
   const serviceDomain = document.getElementById('chamber-service-domain').value;
   const category = document.getElementById('chamber-category').value;
-  const note = document.getElementById('chamber-note').value.trim();
+  const status = chamberVisitStatus({ status: document.getElementById("chamber-status")?.value });
+    const address = (document.getElementById("chamber-address")?.value || "").trim();
+    const vitals = (document.getElementById("chamber-vitals")?.value || "").trim();
+    const diagnosis = (document.getElementById("chamber-diagnosis")?.value || "").trim();
+    const status = chamberVisitStatus({ status: document.getElementById("chamber-status")?.value });
+    const address = (document.getElementById("chamber-address")?.value || "").trim();
+    const vitals = (document.getElementById("chamber-vitals")?.value || "").trim();
+    const diagnosis = (document.getElementById("chamber-diagnosis")?.value || "").trim();
+    const note = document.getElementById('chamber-note').value.trim();
   const followUpDate = document.getElementById('chamber-followup').value;
   const feeText = document.getElementById('chamber-fee').value.trim();
   const fee = feeText ? Number(feeText) : 0;
@@ -1019,6 +1049,10 @@ async function saveChamberVisit(sendToPos) {
       const fields = {
         serviceDomain,
         category,
+        status,
+        address,
+        vitals,
+        diagnosis,
         note,
         followUpDate,
         fee: canEditFee ? round2(fee) : (existing.fee || 0),
@@ -1152,30 +1186,28 @@ function renderChamberVisitData() {
     : '<div class="text-xs text-slate-400 py-2">কোনো সাম্প্রতিক ভিজিট নেই।</div>';
 }
 
+async function quickCompleteChamberVisit(visitId){
+  if(!visitId||guardReadOnly())return;
+  try{
+    const r=await apiUpdateChamberVisit(visitId,{status:"Completed"});
+    if(!r||!r.success)return toast((r&&r.message)||"স্ট্যাটাস আপডেট ব্যর্থ","e");
+    toast("ভিজিট সম্পন্ন হিসেবে মার্ক করা হয়েছে।","s");
+    await renderChamberVisitLists();
+  }catch(err){toast("আপডেট করতে সমস্যা: "+humanizeError(err),"e");}
+}
+
 function renderChamberVisitRow(visit, isFollowup) {
   const dateLabel = isFollowup ? visit.followUpDate : visit.date;
   const domainLabel = chamberServiceDomain(visit) === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার';
-  const canEdit = !APP_STATE.readOnly
-    && (!APP_STATE.isStaffMember || ['manager', 'doctor'].includes(APP_STATE.staffRole));
-  const canDelete = !APP_STATE.readOnly
-    && (!APP_STATE.isStaffMember || APP_STATE.staffRole === 'manager');
+  const st = chamberVisitStatus(visit);
+  const stCls = st === 'Scheduled' ? 'bg-amber-100 text-amber-800' : (st === 'Cancelled' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700');
+  const canEdit = !APP_STATE.readOnly && (!APP_STATE.isStaffMember || ['manager', 'doctor'].includes(APP_STATE.staffRole));
+  const canDelete = !APP_STATE.readOnly && (!APP_STATE.isStaffMember || APP_STATE.staffRole === 'manager');
   const prescriptionCount = Array.isArray(visit.prescriptionItems) ? visit.prescriptionItems.length : 0;
   const visitId = esc(visit.id || '');
-  const actions = visit.id ? `
-    <div class="flex justify-end gap-3 mt-1">
-      ${prescriptionCount ? `<button type="button" onclick="printChamberPrescription('${visitId}')" class="text-slate-500 text-[11px] font-semibold"><i class="fa-solid fa-print mr-1"></i>প্রেসক্রিপশন</button>${canManagePrescriptions() ? `<button type="button" onclick="sendChamberPrescriptionsToPOS('${visitId}')" class="text-emerald-600 text-[11px] font-semibold"><i class="fa-solid fa-capsules mr-1"></i>স্টক ওষুধ POS</button>` : ''}` : ''}
-      ${canEdit ? `<button type="button" onclick="editChamberVisit('${visitId}')" class="text-brand text-[11px] font-semibold"><i class="fa-solid fa-pen mr-1"></i>এডিট</button>` : ''}
-      ${canDelete ? `<button type="button" onclick="deleteChamberVisit('${visitId}')" class="text-red-500 text-[11px] font-semibold"><i class="fa-solid fa-trash mr-1"></i>মুছুন</button>` : ''}
-    </div>` : '';
-  return `<div class="border-b border-slate-100 dark:border-slate-700/60 pb-2 last:border-0">
-    <div class="flex justify-between gap-2">
-      <span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(visit.name || '')}</span>
-      <span class="text-[11px] text-slate-400 whitespace-nowrap">${esc(dateLabel)}</span>
-    </div>
-    <div class="text-[11px] text-slate-500 dark:text-slate-400">${esc(domainLabel)} · ${esc(visit.phone || '')} · ${esc(visit.category || '')}${visit.fee ? ` · ৳${fmt(visit.fee)}` : ''}</div>
-    ${visit.note ? `<div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(visit.note)}</div>` : ''}
-    ${actions}
-  </div>`;
+  const actions = visit.id ? `<div class="flex justify-end gap-3 mt-1 flex-wrap">${canEdit && st === 'Scheduled' ? `<button type="button" onclick="quickCompleteChamberVisit('${visitId}')" class="text-emerald-600 text-[11px] font-semibold"><i class="fa-solid fa-check mr-1"></i>সম্পন্ন করুন</button>` : ''}${prescriptionCount ? `<button type="button" onclick="printChamberPrescription('${visitId}')" class="text-slate-500 text-[11px] font-semibold"><i class="fa-solid fa-print mr-1"></i>প্রেসক্রিপশন</button>${canManagePrescriptions() ? `<button type="button" onclick="sendChamberPrescriptionsToPOS('${visitId}')" class="text-emerald-600 text-[11px] font-semibold"><i class="fa-solid fa-capsules mr-1"></i>স্টক ওষুধ POS</button>` : ''}` : ''}${canEdit ? `<button type="button" onclick="editChamberVisit('${visitId}')" class="text-brand text-[11px] font-semibold"><i class="fa-solid fa-pen mr-1"></i>এডিট</button>` : ''}${canDelete ? `<button type="button" onclick="deleteChamberVisit('${visitId}')" class="text-red-500 text-[11px] font-semibold"><i class="fa-solid fa-trash mr-1"></i>মুছুন</button>` : ''}</div>` : '';
+  const vd = [visit.vitals ? `ভাইটালস: ${esc(visit.vitals)}` : '', visit.diagnosis ? `ডায়াগনসিস: ${esc(visit.diagnosis)}` : ''].filter(Boolean).join(' · ');
+  return `<div class="border-b border-slate-100 dark:border-slate-700/60 pb-2 last:border-0"><div class="flex justify-between items-center gap-2"><span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(visit.name || '')}</span><div class="flex items-center gap-1.5 shrink-0"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stCls}">${esc(chamberStatusLabel(st))}</span><span class="text-[11px] text-slate-400 whitespace-nowrap">${esc(dateLabel)}</span></div></div><div class="text-[11px] text-slate-500 dark:text-slate-400">${esc(domainLabel)} · ${esc(visit.phone || '')} · ${esc(visit.category || '')}${visit.fee ? ` · ৳${fmt(visit.fee)}` : ''}</div>${visit.address ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5"><i class="fa-solid fa-location-dot mr-1 text-slate-400"></i>${esc(visit.address)}</div>` : ''}${vd ? `<div class="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">${vd}</div>` : ''}${visit.note ? `<div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(visit.note)}</div>` : ''}${actions}</div>`;
 }
 
 function showChamberError(message) {
