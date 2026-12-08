@@ -344,6 +344,34 @@ function renderMedGroupCard({ title, phone, meds, groupKey, supplierId }) {
     </div>`;
 }
 
+function computeDefaultReorderQty(m) {
+  const inv = APP_STATE.inventory.find(x => x.medId === m.medId);
+  const med = APP_STATE.medicines.find(x => x.id === m.medId);
+  const configuredReorderLevel = med?.reorderLevel === null || med?.reorderLevel === undefined || med?.reorderLevel === ''
+    ? NaN
+    : Number(med.reorderLevel);
+  const fallbackReorderLevel = APP_STATE.lowStockLevel === null || APP_STATE.lowStockLevel === undefined
+    ? NaN
+    : Number(APP_STATE.lowStockLevel);
+  const reorderLevel = Number.isFinite(configuredReorderLevel) && configuredReorderLevel >= 0
+    ? configuredReorderLevel
+    : Number.isFinite(fallbackReorderLevel) && fallbackReorderLevel >= 0 ? fallbackReorderLevel : 10;
+  const activeDemand = m.priorityClass === 'active' && m.hasActiveDemand !== false
+    && !m.isDead && !m.isSlow && !m.isExpired && !m.neverSold;
+  const sharedSuggestedQty = Number(m.suggestedReorderQty);
+  const stockNow = Number(m.totalStock ?? inv?.totalStock ?? 0) || 0;
+  if (!activeDemand) return 0;
+  return Number.isFinite(sharedSuggestedQty) && sharedSuggestedQty > 0
+    ? Math.max(1, Math.ceil(sharedSuggestedQty))
+    : Math.max(1, reorderLevel - stockNow);
+}
+
+function getLastPurchaseUnitCost(medId) {
+  const inv = APP_STATE.inventory.find(x => x.medId === medId);
+  const lastBatch = inv?.batches?.[0];
+  return Number(lastBatch?.cost) || 0;
+}
+
 function renderReorderMedRow(m) {
   const statusBadge = m.status === 'out'
     ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400">শূন্য</span>`
@@ -356,6 +384,10 @@ function renderReorderMedRow(m) {
   const lastSoldLabel = m.neverSold
     ? 'কখনো বিক্রি হয়নি'
     : `সর্বশেষ বিক্রি: ${esc(m.lastSoldDate)}${m.daysSinceLastSold !== null ? ` · ${m.daysSinceLastSold} দিন আগে` : ''}`;
+  const defaultQty = typeof m.editQty === 'number' && Number.isFinite(m.editQty)
+    ? Math.max(0, Math.floor(m.editQty))
+    : computeDefaultReorderQty(m);
+  const unitCost = getLastPurchaseUnitCost(m.medId);
   const suggestedQty = m.priorityClass === 'active'
     ? Number(m.suggestedReorderQty) > 0 ? `${Number(m.suggestedReorderQty)} pcs প্রস্তাবিত`
       : 'পর্যবেক্ষণ'
@@ -374,17 +406,25 @@ function renderReorderMedRow(m) {
     expiryBadge = `<span class="text-[10px] px-1.5 py-0.5 rounded-full ${m.daysLeft <= 60 ? 'bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'}">${expiryLabel}</span>`;
   }
   return `
-    <div class="text-xs px-2 py-2 rounded bg-slate-50 dark:bg-slate-900/30">
+    <div class="text-xs px-2.5 py-2 rounded bg-slate-50 dark:bg-slate-900/30" data-reorder-med-id="${esc(m.medId)}" data-unit-cost="${unitCost}">
       <div class="flex items-start justify-between gap-2">
         <span class="text-slate-700 dark:text-slate-200 font-semibold truncate">${esc(m.brand)} ${esc(m.doseForm || '')} ${esc(m.strength || '')}</span>
         <div class="flex items-center gap-1 flex-wrap justify-end">${statusBadge}${priorityBadge}</div>
       </div>
-      <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
-        <span>${suggestedQty}</span>
-        <span>Velocity ${fmt(m.velocity)} / day</span>
-        <span>${esc(cadenceLabel)}</span>
-        <span>${lastSoldLabel}</span>
-        ${expiryBadge}
+      <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
+          <span>${suggestedQty}</span>
+          <span>Velocity ${fmt(m.velocity)} / day</span>
+          <span>${esc(cadenceLabel)}</span>
+          <span>${lastSoldLabel}</span>
+          ${expiryBadge}
+        </div>
+        <label class="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+          <span>পরিমাণ:</span>
+          <input type="number" min="0" step="1" value="${defaultQty}" data-med-id="${esc(m.medId)}"
+            class="reorder-qty-input w-20 px-2 py-0.5 text-xs font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-800 dark:text-white" />
+          <span class="text-[10px] text-slate-400">pcs</span>
+        </label>
       </div>
     </div>`;
 }
@@ -392,10 +432,28 @@ function renderReorderMedRow(m) {
 // ────────────────────────────────────────────────────────────
 // COPY — Bengali টেক্সট বানিয়ে clipboard-এ (contact.js-এর copyToClipboardWithToast reuse)
 // ────────────────────────────────────────────────────────────
+function collectEditedMedsForGroup(groupEl, rawMeds) {
+  const inputMap = new Map();
+  if (groupEl) {
+    groupEl.querySelectorAll('.reorder-qty-input').forEach(inp => {
+      const val = Math.max(0, Math.floor(Number(inp.value) || 0));
+      inputMap.set(inp.dataset.medId, val);
+    });
+  }
+  return (rawMeds || []).map(m => {
+    const qty = inputMap.has(m.medId)
+      ? inputMap.get(m.medId)
+      : (typeof m.editQty === 'number' && Number.isFinite(m.editQty) ? Math.max(0, Math.floor(m.editQty)) : computeDefaultReorderQty(m));
+    return { ...m, editQty: qty };
+  });
+}
+
 function buildReorderMessageText(title, meds) {
-  const lines = meds.map((m, i) =>
-    `${i + 1}. ${m.brand} ${m.doseForm || ''} ${m.strength || ''} — ${m.status === 'out' ? 'স্টক শেষ' : `স্টক কম (${m.totalStock})`}`
-  );
+  const lines = meds.map((m, i) => {
+    const qtyPart = typeof m.editQty === 'number' && m.editQty > 0 ? ` — প্রস্তাব/পরিমাণ: ${m.editQty} pcs` : '';
+    const stockPart = m.status === 'out' ? 'স্টক শেষ' : `স্টক কম (${m.totalStock})`;
+    return `${i + 1}. ${m.brand} ${m.doseForm || ''} ${m.strength || ''} — ${stockPart}${qtyPart}`;
+  });
   const pharmacyName = APP_STATE.pharmacyName || 'ফার্মেসি';
   return `${pharmacyName} থেকে রি-অর্ডার অনুরোধ (${title}):\n\n${lines.join('\n')}\n\nঅনুগ্রহ করে সরবরাহের ব্যবস্থা করুন। ধন্যবাদ।`;
 }
@@ -404,24 +462,117 @@ function wireReorderCopyButtons() {
   document.querySelectorAll('.reorder-copy-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const title = btn.dataset.title || 'রি-অর্ডার';
-      const meds = parseReorderMedsJson(btn.dataset.medsJson);
+      const rawMeds = parseReorderMedsJson(btn.dataset.medsJson);
+      const groupEl = btn.closest('[data-reorder-group]');
+      const meds = collectEditedMedsForGroup(groupEl, rawMeds);
       const text = buildReorderMessageText(title, meds);
       copyToClipboardWithToast(text, `"${title}" রি-অর্ডার তালিকা`);
     });
   });
 }
 
-// ✅ নতুন — supplierId + medId-সহ candidate তালিকা APP_STATE.purItems-এ রূপান্তর
-// করে সরাসরি Purchase ফর্মে বসায়। কোনো Firestore write না — শুধু ফর্ম pre-fill,
-// AI-scan flow-এর (applyAiScannedItemsToPurchaseForm) মতোই human-confirmation gate
-// অক্ষত থাকে — "ক্রয় নিশ্চিত করুন" না চাপা পর্যন্ত কিছুই সংরক্ষিত হবে না।
 function wireReorderSendToPurchaseButtons() {
   document.querySelectorAll('.reorder-send-purchase-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const supplierId = btn.dataset.supplierId;
-      const meds = parseReorderMedsJson(btn.dataset.medsJson);
-      sendReorderGroupToPurchase(supplierId, meds);
+      const rawMeds = parseReorderMedsJson(btn.dataset.medsJson);
+      const groupEl = btn.closest('[data-reorder-group]');
+      const title = groupEl?.querySelector('.text-sm.font-semibold')?.textContent?.trim() || 'সরবরাহকারী';
+      const editedMeds = collectEditedMedsForGroup(groupEl, rawMeds);
+      openReorderPurchasePreview(supplierId, title, editedMeds);
     });
+  });
+}
+
+function openReorderPurchasePreview(supplierId, groupTitle, meds) {
+  const box = document.getElementById('reorder-list-body');
+  if (!box) return;
+  const supplier = APP_STATE.suppliers.find(s => s.id === supplierId);
+  const supName = supplier?.name || groupTitle;
+
+  const rowsHtml = meds.map(m => {
+    const qty = Math.max(0, Math.floor(Number(m.editQty) || 0));
+    const unitCost = getLastPurchaseUnitCost(m.medId);
+    const estTotal = qty * unitCost;
+    return `
+      <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded bg-slate-50 dark:bg-slate-900/40 text-xs" data-preview-med-id="${esc(m.medId)}" data-unit-cost="${unitCost}">
+        <div class="min-w-0 flex-1">
+          <div class="font-semibold text-slate-800 dark:text-slate-100 truncate">${esc(m.brand)} ${esc(m.doseForm || '')} ${esc(m.strength || '')}</div>
+          <div class="text-[10px] text-slate-500">বর্তমান স্টক: ${esc(m.totalStock)} · শেষ ক্রয়দর: ৳${fmt(round2(unitCost))}</div>
+        </div>
+        <div class="flex items-center gap-3">
+          <label class="flex items-center gap-1 text-[11px]">
+            <span>পরিমাণ:</span>
+            <input type="number" min="0" step="1" value="${qty}" class="reorder-preview-qty w-20 px-2 py-1 text-xs font-mono border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-800 text-slate-800 dark:text-white" />
+          </label>
+          <span class="reorder-preview-subtotal font-mono font-semibold text-slate-700 dark:text-slate-200 w-20 text-right">৳${fmt(round2(estTotal))}</span>
+        </div>
+      </div>`;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="space-y-3">
+      <div class="flex items-center justify-between gap-2 flex-wrap border-b border-slate-200 dark:border-slate-700 pb-2">
+        <div>
+          <div class="text-sm font-bold text-slate-800 dark:text-white">ক্রয়-ফর্মে পাঠানোর আগে যাচাই ও এডিট</div>
+          <div class="text-xs text-slate-500">সরবরাহকারী: <b>${esc(supName)}</b> — পরিমাণ 0 রাখলে সেই আইটেম বাদ যাবে।</div>
+        </div>
+        <button type="button" id="reorder-preview-back-btn" class="text-xs font-semibold text-brand hover:underline">
+          <i class="fa-solid fa-arrow-left mr-1"></i>তালিকায় ফিরুন
+        </button>
+      </div>
+      <div class="space-y-1.5 max-h-[50vh] overflow-y-auto">${rowsHtml}</div>
+      <div class="flex items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs flex-wrap">
+        <div>
+          নির্বাচিত আইটেম: <b id="reorder-preview-count">0</b> টি · আনুমানিক মোট: <b id="reorder-preview-total" class="font-mono">৳0</b>
+        </div>
+        <button type="button" id="reorder-preview-confirm-btn" class="btn btn-primary text-xs px-4 py-2">
+          <i class="fa-solid fa-cart-plus mr-1"></i>ক্রয় ফর্মে পাঠান
+        </button>
+      </div>
+    </div>`;
+
+  const recalculatePreview = () => {
+    let selectedCount = 0;
+    let grandTotal = 0;
+    box.querySelectorAll('[data-preview-med-id]').forEach(row => {
+      const unitCost = Number(row.dataset.unitCost) || 0;
+      const inp = row.querySelector('.reorder-preview-qty');
+      const qty = Math.max(0, Math.floor(Number(inp?.value) || 0));
+      const sub = qty * unitCost;
+      if (qty > 0) selectedCount += 1;
+      grandTotal += sub;
+      const subEl = row.querySelector('.reorder-preview-subtotal');
+      if (subEl) subEl.textContent = `৳${fmt(round2(sub))}`;
+    });
+    const countEl = document.getElementById('reorder-preview-count');
+    const totalEl = document.getElementById('reorder-preview-total');
+    if (countEl) countEl.textContent = String(selectedCount);
+    if (totalEl) totalEl.textContent = `৳${fmt(round2(grandTotal))}`;
+  };
+
+  box.querySelectorAll('.reorder-preview-qty').forEach(inp => {
+    inp.addEventListener('input', recalculatePreview);
+    inp.addEventListener('change', recalculatePreview);
+  });
+  recalculatePreview();
+
+  document.getElementById('reorder-preview-back-btn')?.addEventListener('click', () => {
+    selectReorderModalFilter(_reorderModalState.activeFilter || 'all');
+  });
+
+  document.getElementById('reorder-preview-confirm-btn')?.addEventListener('click', () => {
+    const finalMeds = meds.map(m => {
+      const row = box.querySelector(`[data-preview-med-id="${CSS.escape(m.medId)}"]`);
+      const qty = Math.max(0, Math.floor(Number(row?.querySelector('.reorder-preview-qty')?.value) || 0));
+      return { ...m, editQty: qty };
+    }).filter(m => m.editQty > 0);
+
+    if (!finalMeds.length) {
+      toast('অন্তত একটি ওষুধের পরিমাণ ১ বা তার বেশি দিন।', 'w');
+      return;
+    }
+    sendReorderGroupToPurchase(supplierId, finalMeds);
   });
 }
 
@@ -433,44 +584,29 @@ function parseReorderMedsJson(raw) {
 function sendReorderGroupToPurchase(supplierId, meds) {
   if (!meds.length) return;
 
-  // ✅ Qty-এর একটা সাধারণ default অনুমান — বর্তমান স্টককে reorderLevel-এর
-  // দ্বিগুণ পর্যন্ত পূরণ করা। এটা শুধু starting-point, ইউজার নিজে Purchase
-  // ফর্মে যাচাই/সংশোধন করবেন — কোনো money-critical জায়গায় ব্যবহৃত হয় না।
   const purItems = meds.map(m => {
     const inv = APP_STATE.inventory.find(x => x.medId === m.medId);
-    const med = APP_STATE.medicines.find(x => x.id === m.medId);
     const lastBatch = inv?.batches?.[0];
-    const configuredReorderLevel = med?.reorderLevel === null || med?.reorderLevel === undefined || med?.reorderLevel === ''
-      ? NaN
-      : Number(med.reorderLevel);
-    const fallbackReorderLevel = APP_STATE.lowStockLevel === null || APP_STATE.lowStockLevel === undefined
-      ? NaN
-      : Number(APP_STATE.lowStockLevel);
-    const reorderLevel = Number.isFinite(configuredReorderLevel) && configuredReorderLevel >= 0
-      ? configuredReorderLevel
-      : Number.isFinite(fallbackReorderLevel) && fallbackReorderLevel >= 0 ? fallbackReorderLevel : 10;
-    const activeDemand = m.priorityClass === 'active' && m.hasActiveDemand !== false
-      && !m.isDead && !m.isSlow && !m.isExpired && !m.neverSold;
-    const sharedSuggestedQty = Number(m.suggestedReorderQty);
-    const suggestedQty = activeDemand
-      ? (Number.isFinite(sharedSuggestedQty) && sharedSuggestedQty > 0
-        ? Math.max(1, Math.ceil(sharedSuggestedQty))
-        : Math.max(1, reorderLevel - (m.totalStock || 0)))
-      : 0;
+    const finalQty = typeof m.editQty === 'number' && Number.isFinite(m.editQty)
+      ? Math.max(0, Math.floor(m.editQty))
+      : computeDefaultReorderQty(m);
     return {
       medId: m.medId, brand: m.brand, doseForm: m.doseForm, strength: m.strength,
-      qty: suggestedQty, purchasePrice: lastBatch?.cost || 0, mrp: lastBatch?.mrp || 0,
+      qty: finalQty, purchasePrice: lastBatch?.cost || 0, mrp: lastBatch?.mrp || 0,
       sellPrice: inv?.sellPrice || 0, expiryDate: '', discountPct: 0, discountAmt: 0,
     };
-  });
+  }).filter(item => item.qty > 0);
 
-  // ✅ বিদ্যমান Purchase-ড্রাফট ফাঁকা থাকলে replace, নাহলে যোগ — AI-স্ক্যানের
-  // একই কনভেনশন (applyAiScannedItemsToPurchaseForm-এর isDraftEmpty প্যাটার্ন)
+  if (!purItems.length) {
+    toast('পাঠানোর মতো কোনো পরিমাণ নির্ধারণ করা হয়নি।', 'w');
+    return;
+  }
+
   const isDraftEmpty = !APP_STATE.purItems || (APP_STATE.purItems.length === 1 && !APP_STATE.purItems[0].medId && !APP_STATE.purItems[0].aiScanned);
   APP_STATE.purItems = isDraftEmpty ? purItems : APP_STATE.purItems.concat(purItems);
   APP_STATE.purSupplierId = supplierId;
 
   document.getElementById('reorder-list-modal')?.remove();
-  goTab('purchase'); // renderPurchaseModule() → initPurSupplierDropdown() স্বয়ংক্রিয়ভাবে supplierId pre-select করবে
-  toast(`${meds.length} টি ওষুধ ক্রয়-ফর্মে বসানো হয়েছে — পরিমাণ/দাম যাচাই করে "ক্রয় নিশ্চিত করুন" চাপুন। চাইলে "খসড়া সংরক্ষণ করুন" দিয়ে পরে চালিয়ে যেতে পারেন।`, 's');
+  goTab('purchase');
+  toast(`${purItems.length} টি ওষুধ ক্রয়-ফর্মে বসানো হয়েছে — পরিমাণ/দাম যাচাই করে "ক্রয় নিশ্চিত করুন" চাপুন। চাইলে "খসড়া সংরক্ষণ করুন" দিয়ে পরে চালিয়ে যেতে পারেন।`, 's');
 }
