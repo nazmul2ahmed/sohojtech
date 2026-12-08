@@ -93,7 +93,8 @@ function setAnalyticsReportTab(tab) {
 }
 
 function renderAnalyticsReportTabs() {
-  const tab = APP_STATE.analyticsReportTab || 'all';
+  const tab = ['all', 'sales', 'pnl', 'due', 'stock'].includes(APP_STATE.analyticsReportTab)
+    ? APP_STATE.analyticsReportTab : 'all';
   const options = [
     { value: 'all', label: 'সব' },
     { value: 'sales', label: 'বিক্রয় সারসংক্ষেপ' },
@@ -102,11 +103,40 @@ function renderAnalyticsReportTabs() {
     { value: 'stock', label: 'স্টক হেলথ' },
   ];
   return `
-    <div class="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Analytics report category">
+    <div class="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Analytics report category" aria-orientation="horizontal">
       ${options.map(option => `
-        <button type="button" role="tab" aria-selected="${tab === option.value}" onclick="setAnalyticsReportTab('${option.value}')"
-          class="px-3 py-1.5 text-xs rounded-full border ${tab === option.value ? 'bg-brand border-brand text-white' : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300'}">${option.label}</button>`).join('')}
+        <button type="button" id="analytics-tab-${option.value}" data-analytics-tab="${option.value}" role="tab"
+          aria-controls="analytics-report-panel" aria-selected="${tab === option.value}" tabindex="${tab === option.value ? '0' : '-1'}"
+          onclick="setAnalyticsReportTab('${option.value}')" onkeydown="onAnalyticsReportTabKeydown(event, '${option.value}')"
+          class="px-3 py-1.5 text-xs rounded-full border focus:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${tab === option.value ? 'bg-brand border-brand text-white' : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300'}">${option.label}</button>`).join('')}
     </div>`;
+}
+
+function onAnalyticsReportTabKeydown(event, currentTab) {
+  const tabs = ['all', 'sales', 'pnl', 'due', 'stock'];
+  const currentIndex = tabs.indexOf(currentTab);
+  if (currentIndex < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const nextIndex = event.key === 'Home' ? 0
+    : event.key === 'End' ? tabs.length - 1
+      : (currentIndex + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+  const nextTab = tabs[nextIndex];
+  setAnalyticsReportTab(nextTab);
+  requestAnimationFrame(() => document.getElementById(`analytics-tab-${nextTab}`)?.focus());
+}
+
+function setAnalyticsCustomerFilter(filter) {
+  const allowed = ['all', 'positive', 'vip', 'risk', 'negative'];
+  if (!allowed.includes(filter)) return;
+  APP_STATE.analyticsCustomerFilter = filter;
+  renderAnaBody();
+}
+
+function setAnalyticsCustomerSort(sort) {
+  const allowed = ['score-desc', 'score-asc', 'due-desc', 'billed-desc'];
+  if (!allowed.includes(sort)) return;
+  APP_STATE.analyticsCustomerSort = sort;
+  renderAnaBody();
 }
 
 function setAnaRange(daysBack) {
@@ -330,34 +360,52 @@ function buildCustomerAgingReport(asOfDate = todayStr()) {
 
   const buckets = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 };
   const customers = [];
+  const salesByCustomer = new Map();
+  const paymentsByCustomer = new Map();
+  const returnsByCustomer = new Map();
+  const dueReturnsByCustomer = new Map();
+  const openingEntriesByCustomer = new Map();
+  const appendByCustomer = (map, customerId, entry) => {
+    if (!customerId) return;
+    if (!map.has(customerId)) map.set(customerId, []);
+    map.get(customerId).push(entry);
+  };
+  (APP_STATE.sales || []).forEach(sale => {
+    if (sale && sale.customerId && sale.date <= asOfDate) appendByCustomer(salesByCustomer, sale.customerId, sale);
+  });
+  (APP_STATE.payments || []).forEach(payment => {
+    if (payment && payment.customerId && payment.date <= asOfDate) appendByCustomer(paymentsByCustomer, payment.customerId, payment);
+  });
+  (APP_STATE.returns || []).forEach(ret => {
+    if (!ret || ret.returnType !== 'customer' || !ret.partyId || ret.date > asOfDate) return;
+    appendByCustomer(returnsByCustomer, ret.partyId, ret);
+    if (ret.refundMethod === 'বাকি সমন্বয়') appendByCustomer(dueReturnsByCustomer, ret.partyId, ret);
+  });
+  (APP_STATE.openingEntries || []).forEach(entry => {
+    if (entry && entry.category === 'গ্রাহক বাকি' && entry.clientId
+      && (!entry.date || entry.date <= asOfDate)) {
+      appendByCustomer(openingEntriesByCustomer, entry.clientId, entry);
+    }
+  });
 
-  (APP_STATE.customers || []).filter(customer => customer && Number(customer.due) > 0).forEach(customer => {
+  (APP_STATE.customers || []).filter(Boolean).forEach(customer => {
+    const customerSales = salesByCustomer.get(customer.id) || [];
+    const paymentRows = paymentsByCustomer.get(customer.id) || [];
+    const customerReturns = returnsByCustomer.get(customer.id) || [];
     const lots = [];
-    (APP_STATE.openingEntries || [])
-      .filter(entry => entry && entry.category === 'গ্রাহক বাকি' && entry.clientId === customer.id)
-      .forEach(entry => {
-        const amount = round2(Number(entry.amount) || 0);
-        if (amount > 0 && (!entry.date || entry.date <= asOfDate)) {
-          lots.push({ date: entry.date || '1970-01-01', amount });
-        }
-      });
+    (openingEntriesByCustomer.get(customer.id) || []).forEach(entry => {
+      const amount = round2(Number(entry.amount) || 0);
+      if (amount > 0) lots.push({ kind: 'opening', date: entry.date || '1970-01-01', amount });
+    });
 
-    (APP_STATE.sales || [])
-      .filter(sale => sale && sale.customerId === customer.id && sale.date <= asOfDate)
-      .forEach(sale => {
+    customerSales.forEach(sale => {
         const amount = round2(Number(sale.due) || 0);
-        if (amount > 0) lots.push({ date: sale.date, amount });
+        if (amount > 0) lots.push({ kind: 'sale', invoiceNo: sale.invoiceNo || '', date: sale.date, amount });
       });
 
     const reductions = [];
-    (APP_STATE.payments || [])
-      .filter(payment => payment && payment.customerId === customer.id && payment.date <= asOfDate)
-      .forEach(payment => reductions.push({ date: payment.date, amount: round2(Number(payment.amount) || 0) }));
-    (APP_STATE.returns || [])
-      .filter(ret => ret && ret.returnType === 'customer'
-        && ret.partyId === customer.id
-        && ret.refundMethod === 'বাকি সমন্বয়'
-        && ret.date <= asOfDate)
+    paymentRows.forEach(payment => reductions.push({ date: payment.date, amount: round2(Number(payment.amount) || 0) }));
+    (dueReturnsByCustomer.get(customer.id) || [])
       .forEach(ret => reductions.push({ date: ret.date, amount: round2(Number(ret.amount) || 0) }));
 
     lots.sort((a, b) => a.date.localeCompare(b.date));
@@ -372,7 +420,7 @@ function buildCustomerAgingReport(asOfDate = todayStr()) {
       }
     });
 
-    let remainingDue = round2(Number(customer.due) || 0);
+    let remainingDue = Math.max(0, round2(Number(customer.due) || 0));
     const allocatedBeforeReconcile = round2(lots.reduce((sum, lot) => sum + Math.max(0, lot.amount), 0));
     if (allocatedBeforeReconcile !== remainingDue) {
       if (allocatedBeforeReconcile > remainingDue) {
@@ -384,17 +432,23 @@ function buildCustomerAgingReport(asOfDate = todayStr()) {
           excess = round2(excess - taken);
         }
       } else {
-        const oldest = lots.length ? lots[0] : { date: asOfDate, amount: 0 };
-        if (!lots.length) lots.push(oldest);
-        oldest.amount = round2(oldest.amount + remainingDue - allocatedBeforeReconcile);
+        lots.unshift({
+          kind: 'reconciled',
+          date: lots.length ? lots[0].date : asOfDate,
+          amount: round2(remainingDue - allocatedBeforeReconcile),
+        });
       }
     }
 
     const customerBuckets = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 };
     let oldestDate = null;
+    let dueInvoiceCount = 0;
+    let agedDue60Plus = 0;
+    let agedDue90Plus = 0;
     lots.forEach(lot => {
       const amount = round2(Math.max(0, lot.amount));
       if (amount <= 0) return;
+      if (lot.kind === 'sale') dueInvoiceCount += 1;
       const lotDate = parseAnalyticsDateOnly(lot.date);
       const ageDays = lotDate
         ? Math.max(0, Math.floor((asOf.timestamp - lotDate.timestamp) / 86400000))
@@ -403,6 +457,8 @@ function buildCustomerAgingReport(asOfDate = todayStr()) {
         : ageDays <= 60 ? '31-60'
           : ageDays <= 90 ? '61-90'
             : '90+';
+      if (ageDays >= 60) agedDue60Plus = round2(agedDue60Plus + amount);
+      if (ageDays > 90) agedDue90Plus = round2(agedDue90Plus + amount);
       customerBuckets[bucket] = round2(customerBuckets[bucket] + amount);
       buckets[bucket] = round2(buckets[bucket] + amount);
       if (!oldestDate || lot.date < oldestDate) oldestDate = lot.date;
@@ -426,27 +482,48 @@ function buildCustomerAgingReport(asOfDate = todayStr()) {
     }
 
     const reconciledCustomerTotal = round2(Object.values(customerBuckets).reduce((sum, amount) => sum + amount, 0));
-    const paymentRows = (APP_STATE.payments || [])
-      .filter(payment => payment && payment.customerId === customer.id && payment.date <= asOfDate)
-      .sort((a, b) => b.date.localeCompare(a.date));
-    const lastPayment = paymentRows[0] || null;
+    const latestPayments = paymentRows.slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const lastPayment = latestPayments[0] || null;
     const oldestParsed = parseAnalyticsDateOnly(oldestDate);
-    const daysOverdue = oldestParsed
+    const oldestUnpaidAgeDays = oldestParsed
       ? Math.max(0, Math.floor((asOf.timestamp - oldestParsed.timestamp) / 86400000))
       : null;
+    const lastSale = customerSales.reduce((latest, sale) => !latest || sale.date > latest.date ? sale : latest, null);
+    const latestSaleDate = lastSale?.date || null;
+    const latestSaleParsed = latestSaleDate ? parseAnalyticsDateOnly(latestSaleDate) : null;
+    const daysSinceLastPurchase = latestSaleParsed
+      ? Math.max(0, Math.floor((asOf.timestamp - latestSaleParsed.timestamp) / 86400000))
+      : null;
+    const totalBilled = round2(customerSales.reduce((sum, sale) => sum + (Number(sale.totalBill) || 0), 0));
+    const customerReturnAmount = round2(customerReturns.reduce((sum, ret) => sum + (Number(ret.amount) || 0), 0));
+    const initialPayments = round2(customerSales.reduce((sum, sale) => sum + (Number(sale.cashPaid) || 0), 0));
+    const laterPayments = round2(paymentRows.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0));
 
     customers.push({
       id: customer.id,
       name: customer.name || 'নাম নেই',
       phone: customer.phone || '',
+      totalBilled,
+      customerReturnAmount,
+      netBilled: Math.max(0, round2(totalBilled - customerReturnAmount)),
+      totalPaid: round2(initialPayments + laterPayments),
+      purchaseCount: customerSales.length,
+      lastPurchaseDate: latestSaleDate,
+      daysSinceLastPurchase,
       due: reconciledCustomerTotal,
+      dueInvoiceCount,
+      agedDue60Plus,
+      agedDue90Plus,
       buckets: customerBuckets,
       oldestInvoiceDate: oldestDate,
-      daysOverdue,
+      oldestUnpaidAgeDays,
+      daysOverdue: oldestUnpaidAgeDays,
       lastPaymentDate: lastPayment?.date || null,
       lastPaymentAmount: lastPayment ? Number(lastPayment.amount) || 0 : null,
     });
   });
+
+  applyCustomerRanking(customers, asOfDate);
 
   // Rebuild grand totals directly from reconciled customer rows.
   const grandBuckets = { '0-30': 0, '31-60': 0, '61-90': 0, '90+' : 0 };
@@ -458,6 +535,75 @@ function buildCustomerAgingReport(asOfDate = todayStr()) {
   const totalReceivable = round2(customers.reduce((sum, customer) => sum + customer.due, 0));
   customers.sort((a, b) => b.due - a.due);
   return { customers, buckets: grandBuckets, totalReceivable };
+}
+
+function applyCustomerRanking(customers, asOfDate) {
+  const maxBilled = customers.reduce((max, customer) => Math.max(max, customer.netBilled), 0);
+  const maxLogBilled = Math.log1p(maxBilled) || 1;
+  const asOf = parseAnalyticsDateOnly(asOfDate);
+
+  customers.forEach(customer => {
+    const purchaseRecency = customer.daysSinceLastPurchase;
+    const lastPaymentParsed = customer.lastPaymentDate
+      ? parseAnalyticsDateOnly(customer.lastPaymentDate)
+      : null;
+    const daysSinceLastPayment = lastPaymentParsed && asOf
+      ? Math.max(0, Math.floor((asOf.timestamp - lastPaymentParsed.timestamp) / 86400000))
+      : null;
+    const paidRatio = customer.netBilled > 0
+      ? Math.min(1, customer.totalPaid / customer.netBilled)
+      : customer.due <= 0 ? 1 : 0;
+    const valueScore = maxBilled > 0
+      ? 25 * Math.log1p(customer.netBilled) / maxLogBilled
+      : 0;
+    const activityScore = Math.min(20, customer.purchaseCount * 4);
+    const recencyScore = purchaseRecency === null ? 0
+      : purchaseRecency <= 30 ? 15
+        : purchaseRecency <= 90 ? 10
+          : purchaseRecency <= 180 ? 5 : 0;
+    const paymentScore = 40 * paidRatio;
+    const dueRatio = customer.due / Math.max(customer.totalBilled, customer.due, 1);
+    const duePenalty = customer.due > 0
+      ? Math.min(20, dueRatio * 20)
+        + (customer.agedDue60Plus > 0 ? 10 : 0)
+        + (customer.agedDue90Plus > 0 ? 15 : 0)
+      : 0;
+    const score = Math.max(0, Math.min(100, Math.round(
+      valueScore + activityScore + recencyScore + paymentScore - duePenalty
+    )));
+    const highDue = customer.due >= 5000
+      || customer.netBilled > 0 && customer.due / customer.netBilled >= 0.25;
+    const weakRecentPayment = customer.due > 0
+      && (daysSinceLastPayment === null || daysSinceLastPayment >= 90);
+    const riskReasons = [];
+    if (customer.agedDue90Plus > 0) riskReasons.push('৯০+ দিনের বকেয়া');
+    else if (customer.agedDue60Plus > 0) riskReasons.push('৬০+ দিনের বকেয়া');
+    if (highDue) riskReasons.push('উচ্চ বকেয়া');
+    if (weakRecentPayment) riskReasons.push('৯০ দিনে আদায় নেই');
+
+    customer.rankScore = score;
+    customer.daysSinceLastPayment = daysSinceLastPayment;
+    customer.isRiskWatch = customer.due > 0 && (customer.agedDue60Plus > 0 || highDue || weakRecentPayment);
+    customer.ranking = customer.isRiskWatch || customer.purchaseCount > 0 && score < 40
+      ? 'negative'
+      : customer.due <= 0.01 && customer.purchaseCount > 0 && score >= 55
+        ? 'positive' : 'neutral';
+    customer.isVip = customer.ranking === 'positive'
+      && score >= 70
+      && customer.purchaseCount >= 3
+      && purchaseRecency !== null
+      && purchaseRecency <= 90;
+    customer.rankLabel = customer.isVip ? 'VIP · Positive'
+      : customer.ranking === 'positive' ? 'Positive'
+        : customer.ranking === 'negative' ? (customer.isRiskWatch ? 'Negative · Risk watch' : 'Negative')
+          : customer.isRiskWatch ? 'Risk watch' : 'Neutral';
+    customer.rankReasons = riskReasons.length
+      ? riskReasons
+      : customer.ranking === 'negative' ? ['কম ক্রয়/পেমেন্ট স্কোর']
+        : customer.isVip ? ['নিয়মিত ক্রয় · বকেয়া নেই']
+          : customer.ranking === 'positive' ? ['ভালো ক্রয় কার্যক্রম · বকেয়া নেই']
+            : ['পর্যাপ্ত কার্যকলাপ নেই'];
+  });
 }
 
 function buildSupplierPurchaseReport(from, to) {
@@ -550,15 +696,18 @@ function buildAnalyticsReportCsv(from, to) {
     ['Supplier Write-off Loss', pl.supplierWriteOffLoss],
     ['Net Profit / Loss', pl.netProfit],
     [],
-    ['Customer Due Aging'],
-    ['Customer', 'Phone', 'Current Due', '0-30', '31-60', '61-90', '90+', 'Oldest Invoice', 'Days Overdue', 'Last Payment Date', 'Last Payment Amount'],
+    ['Customer Due Aging', 'Age measured from invoice/opening date; no contractual due date'],
+    ['Customer', 'Phone', 'Total Billed', 'Customer Returns', 'Net Billed', 'Total Paid', 'Current Due', 'Due Invoice Count', 'Oldest Unpaid Age Days', 'Purchase Count', 'Last Purchase Date', '0-30', '31-60', '61-90', '90+', 'Rank Score', 'Rank', 'Risk Watch', 'Last Payment Date', 'Last Payment Amount'],
   ];
   aging.customers.forEach(customer => rows.push([
-    customer.name, customer.phone, customer.due,
+    customer.name, customer.phone, customer.totalBilled, customer.customerReturnAmount, customer.netBilled, customer.totalPaid, customer.due,
+    customer.dueInvoiceCount, customer.oldestUnpaidAgeDays ?? '', customer.purchaseCount, customer.lastPurchaseDate || '',
     customer.buckets['0-30'], customer.buckets['31-60'], customer.buckets['61-90'], customer.buckets['90+'],
-    customer.oldestInvoiceDate || '', customer.daysOverdue ?? '', customer.lastPaymentDate || '', customer.lastPaymentAmount ?? '',
+    customer.rankScore, customer.rankLabel, customer.isRiskWatch ? 'Yes' : 'No',
+    customer.lastPaymentDate || '', customer.lastPaymentAmount ?? '',
   ]));
-  rows.push(['Total Receivable', '', aging.totalReceivable, aging.buckets['0-30'], aging.buckets['31-60'], aging.buckets['61-90'], aging.buckets['90+']]);
+  rows.push(['Total Receivable', '', '', '', '', '', aging.totalReceivable, '', '', '', '',
+    aging.buckets['0-30'], aging.buckets['31-60'], aging.buckets['61-90'], aging.buckets['90+']]);
   rows.push([], ['Supplier Payable & Purchases']);
   rows.push(['Supplier', 'Phone', 'Current Payable', 'Total Paid', 'Last Payment Date', 'Last Payment Amount', 'Period Purchase Count', 'Period Purchase Value']);
   supplierReport.suppliers.forEach(supplier => rows.push([
@@ -631,14 +780,14 @@ function printAnalyticsReports() {
     <p class="muted">${esc(from)} থেকে ${esc(to)}</p>
     <h2>Period Net P&L</h2>
     <table><tbody>${plRows.map(([label, value]) => `<tr><td>${esc(label)}</td><td class="num">৳${esc(fmt(value))}</td></tr>`).join('')}</tbody></table>
-    <h2>Customer Due Aging</h2>
+    <h2>Customer Due Aging <span class="muted">(age since invoice/opening entry; no contractual due date)</span></h2>
     <p><strong>Total Receivable:</strong> ৳${esc(fmt(aging.totalReceivable))} —
       0–30: ৳${esc(fmt(aging.buckets['0-30']))},
       31–60: ৳${esc(fmt(aging.buckets['31-60']))},
       61–90: ৳${esc(fmt(aging.buckets['61-90']))},
       90+: ৳${esc(fmt(aging.buckets['90+']))}</p>
-    <table><thead><tr><th>Customer</th><th>Due</th><th>0–30</th><th>31–60</th><th>61–90</th><th>90+</th><th>Oldest</th><th>Days</th><th>Last Payment</th></tr></thead><tbody>
-      ${aging.customers.map(c => `<tr><td>${esc(c.name)}</td><td class="num">৳${esc(fmt(c.due))}</td><td class="num">${esc(fmt(c.buckets['0-30']))}</td><td class="num">${esc(fmt(c.buckets['31-60']))}</td><td class="num">${esc(fmt(c.buckets['61-90']))}</td><td class="num">${esc(fmt(c.buckets['90+']))}</td><td>${esc(c.oldestInvoiceDate || '')}</td><td>${esc(c.daysOverdue ?? '')}</td><td>${esc(c.lastPaymentDate || '')}</td></tr>`).join('') || '<tr><td colspan="9">কোনো বকেয়া নেই</td></tr>'}
+    <table><thead><tr><th>Customer / Rank</th><th>Billed</th><th>Returns</th><th>Net Billed</th><th>Paid</th><th>Bill Count</th><th>Last Purchase</th><th>Due</th><th>Due Invoices</th><th>Oldest Age</th><th>0–30</th><th>31–60</th><th>61–90</th><th>90+</th><th>Last Payment</th></tr></thead><tbody>
+      ${aging.customers.map(c => `<tr><td>${esc(c.name)}<br><span class="muted">${esc(c.rankLabel)} · ${esc(c.rankScore)} · ${esc(c.rankReasons.join(' · '))}${c.isRiskWatch ? ' · Risk watch (not blacklisted)' : ''}</span></td><td class="num">৳${esc(fmt(c.totalBilled))}</td><td class="num">৳${esc(fmt(c.customerReturnAmount))}</td><td class="num">৳${esc(fmt(c.netBilled))}</td><td class="num">৳${esc(fmt(c.totalPaid))}</td><td class="num">${esc(c.purchaseCount)}</td><td>${esc(c.lastPurchaseDate || '')}</td><td class="num">৳${esc(fmt(c.due))}</td><td class="num">${esc(c.dueInvoiceCount)}</td><td>${esc(c.oldestUnpaidAgeDays ?? '')} ${c.oldestUnpaidAgeDays === null ? '' : 'days'}</td><td class="num">৳${esc(fmt(c.buckets['0-30']))}</td><td class="num">৳${esc(fmt(c.buckets['31-60']))}</td><td class="num">৳${esc(fmt(c.buckets['61-90']))}</td><td class="num">৳${esc(fmt(c.buckets['90+']))}</td><td>${esc(c.lastPaymentDate || '')}${c.lastPaymentAmount === null ? '' : ` · ৳${esc(fmt(c.lastPaymentAmount))}`}</td></tr>`).join('') || '<tr><td colspan="15">কোনো গ্রাহক নেই</td></tr>'}
     </tbody></table>
     <h2>Supplier Payable & Purchases</h2>
     <p><strong>${supplierReport.periodPurchaseCount} purchases:</strong> ৳${esc(fmt(supplierReport.periodPurchaseValue))} —
@@ -809,11 +958,26 @@ function renderAnaBody() {
   const periodNetPL = buildPeriodNetPLReport(from, to);
   const customerAging = buildCustomerAgingReport(to);
   const supplierPurchaseReport = buildSupplierPurchaseReport(from, to);
-  const analyticsReportTab = APP_STATE.analyticsReportTab || 'all';
+  const allowedReportTabs = ['all', 'sales', 'pnl', 'due', 'stock'];
+  const analyticsReportTab = allowedReportTabs.includes(APP_STATE.analyticsReportTab) ? APP_STATE.analyticsReportTab : 'all';
   const showSalesReport = analyticsReportTab === 'all' || analyticsReportTab === 'sales';
   const showPnlReport = analyticsReportTab === 'all' || analyticsReportTab === 'pnl';
   const showDueReport = analyticsReportTab === 'all' || analyticsReportTab === 'due';
   const showStockReport = analyticsReportTab === 'all' || analyticsReportTab === 'stock';
+  const customerFilter = APP_STATE.analyticsCustomerFilter || 'all';
+  const customerSort = APP_STATE.analyticsCustomerSort || 'score-desc';
+  const customerRows = customerAging.customers.filter(customer => {
+    if (customerFilter === 'positive') return customer.ranking === 'positive';
+    if (customerFilter === 'vip') return customer.isVip;
+    if (customerFilter === 'risk') return customer.isRiskWatch;
+    if (customerFilter === 'negative') return customer.ranking === 'negative';
+    return true;
+  }).slice().sort((a, b) => {
+    if (customerSort === 'score-asc') return a.rankScore - b.rankScore || b.due - a.due;
+    if (customerSort === 'due-desc') return b.due - a.due || b.rankScore - a.rankScore;
+    if (customerSort === 'billed-desc') return b.totalBilled - a.totalBilled || b.rankScore - a.rankScore;
+    return b.rankScore - a.rankScore || b.due - a.due;
+  });
   const stockHealth = buildAnalyticsStockHealth(
     APP_STATE.inventory, APP_STATE.sales, from, to, APP_STATE.purchases, APP_STATE.medicines
   );
@@ -882,7 +1046,8 @@ function renderAnaBody() {
 
   document.getElementById('ana-body').innerHTML = `
     ${renderAnalyticsReportTabs()}
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-2 mb-4" aria-label="Executive summary">
+    <div id="analytics-report-panel" role="tabpanel" tabindex="0" aria-labelledby="analytics-tab-${analyticsReportTab}">
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mb-4" aria-label="Executive summary">
       ${[
         ['Net Revenue', periodNetPL.netRevenue, 'fa-sack-dollar', 'text-brand'],
         ['Net Profit/Loss', periodNetPL.netProfit, 'fa-chart-line', periodNetPL.netProfit >= 0 ? 'text-emerald-600' : 'text-red-600'],
@@ -904,12 +1069,8 @@ function renderAnaBody() {
     </div>
 
     ` : ''}
-    ${showPnlReport || showDueReport ? `
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
-      ${showPnlReport ? `
-      ${showDueReport ? `
-      ${showDueReport ? `
-      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+    ${showPnlReport ? `
+    <section class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 mb-4">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-scale-balanced text-brand mr-1"></i> পিরিয়ড নেট লাভ-ক্ষতি</h5>
         <p class="text-[11px] text-slate-400 mb-3">${esc(from)} — ${esc(to)}</p>
         ${[
@@ -932,12 +1093,14 @@ function renderAnaBody() {
           <span class="font-bold text-slate-700 dark:text-slate-200">Net Profit / Loss</span>
           <span class="font-mono font-extrabold ${periodNetPL.netProfit >= 0 ? 'text-emerald-600' : 'text-red-600'}">৳${fmt(periodNetPL.netProfit)}</span>
         </div>
-      </div>
-      ` : ''}
+    </section>
+    ` : ''}
 
-      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
-        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-user-clock text-brand mr-1"></i> কাস্টমার বকেয়া ও এজিং</h5>
-        <p class="text-[11px] text-slate-400 mb-3">Invoice তারিখ, FIFO বকেয়া ও current due reconciliation</p>
+    ${showDueReport ? `
+    <section class="grid grid-cols-1 xl:grid-cols-2 gap-4 mb-4">
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 min-w-0">
+        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-user-clock text-brand mr-1"></i> কাস্টমার বকেয়া, এজিং ও র‍্যাঙ্কিং</h5>
+        <p class="text-[11px] text-slate-400 mb-3">এজিং invoice/opening entry-এর তারিখ থেকে; নির্দিষ্ট contractual due date নেই। FIFO allocation বর্তমান customer.due-এর সাথে reconcile করা।</p>
         <div class="text-lg font-extrabold font-mono text-red-600 mb-3">৳${fmt(customerAging.totalReceivable)}</div>
         ${[
           ['০–৩০ দিন', customerAging.buckets['0-30']],
@@ -946,17 +1109,84 @@ function renderAnaBody() {
           ['৯০+ দিন', customerAging.buckets['90+']],
         ].map(([label, value]) => `
           <div class="flex justify-between gap-3 text-xs py-1"><span class="text-slate-500">${label}</span><span class="font-mono font-bold">৳${fmt(value)}</span></div>`).join('')}
-        <div class="max-h-44 overflow-y-auto mt-3 border-t border-slate-200 dark:border-slate-700">
-          ${customerAging.customers.length ? customerAging.customers.map(customer => `
-            <div class="py-2 border-b border-slate-100 dark:border-slate-700/50">
-              <div class="flex justify-between gap-2 text-xs"><span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(customer.name)}</span><span class="font-mono font-bold text-red-600">৳${fmt(customer.due)}</span></div>
-              <div class="text-[10px] text-slate-400">${esc(customer.oldestInvoiceDate || 'Opening/current due')}${customer.daysOverdue !== null ? ` · ${customer.daysOverdue} দিন` : ''}${customer.lastPaymentDate ? ` · শেষ আদায় ${esc(customer.lastPaymentDate)} ৳${fmt(customer.lastPaymentAmount || 0)}` : ' · কোনো পেমেন্ট নেই'}</div>
-            </div>`).join('') : emptyRow('কোনো বকেয়া নেই')}
+        <div class="flex flex-wrap gap-2 border-t border-slate-200 dark:border-slate-700 pt-3 mt-3">
+          <label class="text-[11px] text-slate-500">র‍্যাঙ্ক
+            <select aria-label="Customer rank filter" onchange="setAnalyticsCustomerFilter(this.value)" class="ml-1 px-2 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+              <option value="all" ${customerFilter === 'all' ? 'selected' : ''}>সব</option>
+              <option value="positive" ${customerFilter === 'positive' ? 'selected' : ''}>Positive</option>
+              <option value="vip" ${customerFilter === 'vip' ? 'selected' : ''}>VIP</option>
+              <option value="risk" ${customerFilter === 'risk' ? 'selected' : ''}>Risk / blacklist watch</option>
+              <option value="negative" ${customerFilter === 'negative' ? 'selected' : ''}>Negative</option>
+            </select>
+          </label>
+          <label class="text-[11px] text-slate-500">সর্ট
+            <select aria-label="Customer rank sort" onchange="setAnalyticsCustomerSort(this.value)" class="ml-1 px-2 py-1.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+              <option value="score-desc" ${customerSort === 'score-desc' ? 'selected' : ''}>সেরা স্কোর আগে</option>
+              <option value="score-asc" ${customerSort === 'score-asc' ? 'selected' : ''}>নিম্ন স্কোর আগে</option>
+              <option value="due-desc" ${customerSort === 'due-desc' ? 'selected' : ''}>বেশি বাকি আগে</option>
+              <option value="billed-desc" ${customerSort === 'billed-desc' ? 'selected' : ''}>বেশি ক্রয় আগে</option>
+            </select>
+          </label>
+        </div>
+        <p class="text-[10px] text-slate-400 mt-2">স্কোর ০–১০০: লোড করা গ্রাহকদের মধ্যে রিটার্ন-সমন্বিত বিক্রয়মূল্য ২৫, ক্রয়-নিয়মিততা ২০, সাম্প্রতিকতা ১৫, পরিশোধ অনুপাত ৪০; বাকি ও aged due-তে পয়েন্ট কমে। Positive = score ≥৫৫ ও বাকি নেই; VIP = score ≥৭০, ৩+ বিল, শেষ ক্রয় ৯০ দিনের মধ্যে, বাকি নেই। Negative-এ score &lt;৪০ বা Risk watch ধরা হয়। উচ্চ বাকি = ৳৫,০০০+ অথবা নিট বিলের ≥২৫%; Risk watch-এ ৬০+ দিনের বাকি বা বাকি থাকা অবস্থায় ৯০ দিনে আদায় না থাকাও অন্তর্ভুক্ত। এটি blacklist নয়, শুধু পর্যালোচনার সংকেত।</p>
+
+        <div class="md:hidden max-h-[34rem] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
+          ${customerRows.length ? customerRows.map(customer => {
+            const badgeClass = customer.isVip ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'
+              : customer.isRiskWatch ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+                : customer.ranking === 'positive' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+                  : customer.ranking === 'negative' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300';
+            const age = customer.oldestUnpaidAgeDays === null ? '—' : `${customer.oldestUnpaidAgeDays} দিন`;
+            return `<article class="rounded-lg border border-slate-200 dark:border-slate-700 p-3 min-w-0">
+              <div class="flex justify-between items-start gap-2">
+                <div class="min-w-0"><div class="font-semibold text-sm text-slate-700 dark:text-slate-200 truncate">${esc(customer.name)}</div><div class="text-[10px] text-slate-400 truncate">${esc(customer.phone || customer.id || '')} · ${customer.purchaseCount} বিল · শেষ ক্রয় ${esc(customer.lastPurchaseDate || 'নেই')}${customer.daysSinceLastPurchase === null ? '' : ` (${customer.daysSinceLastPurchase} দিন আগে)`}</div></div>
+                <span class="shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${badgeClass}">${esc(customer.rankLabel)} · ${customer.rankScore}</span>
+              </div>
+              <div class="grid grid-cols-2 gap-x-3 gap-y-1 mt-3 text-[11px]">
+                <span class="text-slate-500">মোট বিল <b class="text-slate-700 dark:text-slate-200">৳${fmt(customer.totalBilled)}</b></span>
+                <span class="text-slate-500">রিটার্ন <b class="text-slate-700 dark:text-slate-200">৳${fmt(customer.customerReturnAmount)}</b></span>
+                <span class="text-slate-500">নিট বিল <b class="text-slate-700 dark:text-slate-200">৳${fmt(customer.netBilled)}</b></span>
+                <span class="text-slate-500">মোট পরিশোধ <b class="text-slate-700 dark:text-slate-200">৳${fmt(customer.totalPaid)}</b></span>
+                <span class="text-slate-500">বর্তমান বাকি <b class="text-red-600">৳${fmt(customer.due)}</b></span>
+                <span class="text-slate-500">বাকি বিল <b class="text-slate-700 dark:text-slate-200">${customer.dueInvoiceCount}</b></span>
+                <span class="text-slate-500">পুরনো বাকি <b class="text-slate-700 dark:text-slate-200">${age}</b></span>
+                <span class="text-slate-500">শেষ আদায় <b class="text-slate-700 dark:text-slate-200">${customer.lastPaymentDate ? `${esc(customer.lastPaymentDate)} · ৳${fmt(customer.lastPaymentAmount || 0)}` : 'নেই'}</b></span>
+              </div>
+              <div class="grid grid-cols-4 gap-1 mt-3 text-center text-[9px]">
+                ${[['0–30', '0-30'], ['31–60', '31-60'], ['61–90', '61-90'], ['90+', '90+']].map(([label, key]) => `<div class="rounded bg-slate-50 dark:bg-slate-900/30 px-1 py-1"><div class="text-slate-400">${label}</div><b class="font-mono text-slate-600 dark:text-slate-300">৳${fmt(customer.buckets[key])}</b></div>`).join('')}
+              </div>
+              <div class="text-[10px] text-slate-400 mt-2">${esc(customer.rankReasons.join(' · '))}${customer.oldestInvoiceDate ? ` · ${esc(customer.oldestInvoiceDate)} থেকে` : ''}</div>
+            </article>`;
+          }).join('') : emptyRow('এই ফিল্টারে কোনো গ্রাহক নেই')}
+        </div>
+        <div class="hidden md:block max-h-[34rem] overflow-auto mt-3 border border-slate-200 dark:border-slate-700 rounded-lg">
+          <table class="w-full min-w-[1580px] text-[11px]">
+            <thead class="sticky top-0 bg-slate-50 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
+              <tr><th class="text-left px-2 py-2">গ্রাহক / র‍্যাঙ্ক</th><th class="text-right px-2 py-2">মোট বিল</th><th class="text-right px-2 py-2">রিটার্ন</th><th class="text-right px-2 py-2">নিট বিল</th><th class="text-right px-2 py-2">মোট পরিশোধ</th><th class="text-right px-2 py-2">বিল সংখ্যা</th><th class="text-left px-2 py-2">শেষ ক্রয়</th><th class="text-right px-2 py-2">বর্তমান বাকি</th><th class="text-right px-2 py-2">বাকি বিল</th><th class="text-right px-2 py-2">পুরনো বাকি</th><th class="text-right px-2 py-2">০–৩০</th><th class="text-right px-2 py-2">৩১–৬০</th><th class="text-right px-2 py-2">৬১–৯০</th><th class="text-right px-2 py-2">৯০+</th><th class="text-left px-2 py-2">শেষ আদায়</th></tr>
+            </thead>
+            <tbody>
+              ${customerRows.length ? customerRows.map(customer => {
+                const badgeClass = customer.isVip ? 'text-violet-700' : customer.isRiskWatch ? 'text-red-600'
+                  : customer.ranking === 'positive' ? 'text-emerald-600' : customer.ranking === 'negative' ? 'text-amber-600' : 'text-slate-500';
+                return `<tr class="border-t border-slate-100 dark:border-slate-700/70">
+                  <td class="px-2 py-2"><div class="font-semibold text-slate-700 dark:text-slate-200">${esc(customer.name)}</div><div class="${badgeClass}">${esc(customer.rankLabel)} · ${customer.rankScore} <span class="text-slate-400">(${esc(customer.rankReasons.join(' · '))})</span></div></td>
+                  <td class="px-2 py-2 text-right font-mono">৳${fmt(customer.totalBilled)}</td><td class="px-2 py-2 text-right font-mono">৳${fmt(customer.customerReturnAmount)}</td>
+                  <td class="px-2 py-2 text-right font-mono">৳${fmt(customer.netBilled)}</td><td class="px-2 py-2 text-right font-mono">৳${fmt(customer.totalPaid)}</td>
+                  <td class="px-2 py-2 text-right">${customer.purchaseCount}</td><td class="px-2 py-2">${esc(customer.lastPurchaseDate || 'নেই')}${customer.daysSinceLastPurchase === null ? '' : ` · ${customer.daysSinceLastPurchase} দিন আগে`}</td>
+                  <td class="px-2 py-2 text-right font-mono font-bold text-red-600">৳${fmt(customer.due)}</td><td class="px-2 py-2 text-right">${customer.dueInvoiceCount}</td>
+                  <td class="px-2 py-2 text-right">${customer.oldestUnpaidAgeDays === null ? '—' : `${customer.oldestUnpaidAgeDays} দিন`}</td>
+                  <td class="px-2 py-2 text-right font-mono">৳${fmt(customer.buckets['0-30'])}</td><td class="px-2 py-2 text-right font-mono">৳${fmt(customer.buckets['31-60'])}</td>
+                  <td class="px-2 py-2 text-right font-mono">৳${fmt(customer.buckets['61-90'])}</td><td class="px-2 py-2 text-right font-mono">৳${fmt(customer.buckets['90+'])}</td>
+                  <td class="px-2 py-2">${customer.lastPaymentDate ? `${esc(customer.lastPaymentDate)} · ৳${fmt(customer.lastPaymentAmount || 0)}` : 'নেই'}</td>
+                </tr>`;
+              }).join('') : `<tr><td colspan="15" class="px-3 py-8 text-center text-slate-400">${emptyRow('এই ফিল্টারে কোনো গ্রাহক নেই')}</td></tr>`}
+            </tbody>
+          </table>
         </div>
       </div>
-      ` : ''}
 
-      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 min-w-0">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-truck-field text-brand mr-1"></i> সাপ্লায়ার বকেয়া ও ক্রয়</h5>
         <p class="text-[11px] text-slate-400 mb-3">${supplierPurchaseReport.periodPurchaseCount} purchase · ৳${fmtK(supplierPurchaseReport.periodPurchaseValue)}</p>
         <div class="grid grid-cols-2 gap-2 mb-3">
@@ -976,11 +1206,10 @@ function renderAnaBody() {
           ${supplierPurchaseReport.topItems.slice(0, 5).map(item => `<div class="flex justify-between gap-2 text-[10px] py-0.5"><span class="truncate">${esc(item.name)}</span><span class="font-mono">${fmt(item.qty)} pcs · ৳${fmtK(item.value)}</span></div>`).join('')}
         </div>` : ''}
       </div>
-      ` : ''}
-    </div>
+    </section>
     ` : ''}
-    </div>
 
+    ${showSalesReport ? `
     <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 mb-4">
       <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-4"><i class="fa-solid fa-chart-column text-brand mr-1"></i> দৈনিক বিক্রয় প্রবণতা</h5>
       <div class="flex items-end gap-1 overflow-x-auto pb-2" style="min-height:140px">
@@ -1056,7 +1285,11 @@ function renderAnaBody() {
             ${serviceDomainList.length ? `<div class="border-t border-slate-200 dark:border-slate-700 pt-3 space-y-1">${serviceDomainList.map(([domain, amount]) => `<div class="flex justify-between gap-2 text-xs"><span class="text-slate-500">${esc(domain)}</span><span class="font-mono font-bold text-emerald-600">৳${fmtK(amount)}</span></div>`).join('')}${serviceCategoryList.length ? serviceCategoryList.map(([category, amount]) => `<div class="flex justify-between gap-2 text-xs"><span class="text-slate-400 pl-2">${esc(category)}</span><span class="font-mono text-slate-600 dark:text-slate-300">৳${fmtK(amount)}</span></div>`).join('') : ''}</div>` : ''}
           </div>` : emptyRow('নির্বাচিত মেয়াদে বিক্রয় নেই')}
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    </div>
+    ` : ''}
+
+    ${showPnlReport ? `
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
         <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
           <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2"><i class="fa-solid fa-circle-plus text-emerald-500 mr-1"></i> Manual আয়</h5>
           <div class="text-lg font-extrabold font-mono text-emerald-600 mb-3">৳${fmtK(manualIncomeTotal)}</div>
@@ -1069,9 +1302,10 @@ function renderAnaBody() {
           ${expenseCategoryList.length ? expenseCategoryList.map(([category, amount]) => `
             <div class="flex justify-between gap-2 text-xs py-1"><span class="text-slate-500 truncate">${esc(category)}</span><span class="font-mono font-bold">৳${fmtK(amount)}</span></div>`).join('') : '<div class="text-xs text-slate-400 py-2">কোনো manual খরচ নেই</div>'}
         </div>
-      </div>
     </div>
+    ` : ''}
 
+    ${showDueReport ? `
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
         <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
@@ -1087,6 +1321,8 @@ function renderAnaBody() {
         </div>
       </div>
     </div>
+
+    ` : ''}
 
     ${showStockReport ? `
     <section class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mt-4">
@@ -1250,6 +1486,7 @@ function renderAnaBody() {
       <p class="text-[10px] text-slate-400 mt-2">Dead/Slow সীমা ও Expiry রেজাল্টে কোনো অতিরিক্ত Firestore read হয় না। “সবচেয়ে বেশিদিন অবিক্রিত” কখনো-না-বিক্রি আগে, তারপর পুরনো সর্বশেষ বিক্রি সর্বোচ্চ বয়স, শেষে Cost Value অনুযায়ী সাজায়। রি-অর্ডার প্রস্তাব = ৩৩ দিনের (৩০ দিন + ৩ দিনের buffer) বিক্রয়-চাহিদা বা reorder level—যেটি বেশি—থেকে বর্তমান stock বাদ; বিক্রয় শূন্য হলে পর্যালোচনা ছাড়া পরিমাণ প্রস্তাব করা হয় না। ক্রয়-interval কেবল লোড করা purchase history-র ক্রয়-তারিখ থেকে। অ্যাকশন নির্বাচন শুধু এই সেশনের UI state-এ রাখা হয়; POS, FEFO স্টক বা Firestore-এ কোনো পরিবর্তন হয় না।</p>
     </section>
     ` : ''}
+    </div>
   `;
 }
 

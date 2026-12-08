@@ -434,7 +434,7 @@ function renderInMemoryDashboardBreakdowns(summary) {
   const maxExpense = Math.max(...summary.expenseCategories.map(([ , amount]) => amount), 1);
   const maxIncome = Math.max(...summary.incomeCategories.map(([ , amount]) => amount), 1);
   return `
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-5">
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-circle-plus text-emerald-500 mr-1"></i> আজকের অন্যান্য আয়</h5>
         <p class="text-[11px] text-slate-400 mb-3">শুধু Manual/non-POS আয় — POS বিক্রয় আলাদা গণনা</p>
@@ -457,17 +457,21 @@ function renderInMemoryDashboardBreakdowns(summary) {
             <span class="text-xs font-mono font-bold text-slate-600 dark:text-slate-300 w-20 text-right">৳${fmtK(amount)}</span>
           </div>`).join('') : emptyRow('আজ কোনো manual খরচ নেই')}
       </div>
-      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
-        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-box-open text-brand mr-1"></i> স্টক মুভমেন্ট ও মূল্য</h5>
-        <p class="text-[11px] text-slate-400 mb-3">আজ বিক্রিত না হওয়া ও উচ্চ Cost-মূল্যের stock</p>
-        ${summary.highValueStock.length ? `
-          <div class="text-[11px] text-slate-500 mb-1">উচ্চ Cost মূল্য</div>
-          ${summary.highValueStock.slice(0, 4).map(inv => `<div class="flex justify-between gap-2 text-xs py-1"><span class="truncate">${esc(inv.brand || inv.medId || 'অজানা')}</span><span class="font-mono font-bold text-brand whitespace-nowrap">৳${fmt(inv.costValue || 0)}</span></div>`).join('')}
-          <div class="border-t border-slate-200 dark:border-slate-700 my-2"></div>
-          <div class="text-[11px] text-slate-500 mb-1">আজ কোনো বিক্রয় না থাকা</div>
-          ${summary.zeroMovement.length ? summary.zeroMovement.slice(0, 4).map(inv => `<div class="flex justify-between gap-2 text-xs py-1"><span class="truncate">${esc(inv.brand || inv.medId || 'অজানা')}</span><span class="font-mono text-slate-500 whitespace-nowrap">${Number(inv.totalStock) || 0} pcs</span></div>`).join('') : '<div class="text-xs text-slate-400 py-2">শূন্য movement item নেই</div>'}
-        ` : emptyRow('Inventory ডেটা নেই')}
-      </div>
+    </div>`;
+}
+
+function renderDashboardStockMovementCard(summary) {
+  return `
+    <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+      <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-box-open text-brand mr-1"></i> স্টক মুভমেন্ট ও মূল্য</h5>
+      <p class="text-[11px] text-slate-400 mb-3">আজ বিক্রিত না হওয়া ও উচ্চ Cost-মূল্যের stock</p>
+      ${summary.highValueStock.length ? `
+        <div class="text-[11px] text-slate-500 mb-1">উচ্চ Cost মূল্য</div>
+        ${summary.highValueStock.slice(0, 4).map(inv => `<div class="flex justify-between gap-2 text-xs py-1"><span class="truncate">${esc(inv.brand || inv.medId || 'অজানা')}</span><span class="font-mono font-bold text-brand whitespace-nowrap">৳${fmt(inv.costValue || 0)}</span></div>`).join('')}
+        <div class="border-t border-slate-200 dark:border-slate-700 my-2"></div>
+        <div class="text-[11px] text-slate-500 mb-1">আজ কোনো বিক্রয় না থাকা</div>
+        ${summary.zeroMovement.length ? summary.zeroMovement.slice(0, 4).map(inv => `<div class="flex justify-between gap-2 text-xs py-1"><span class="truncate">${esc(inv.brand || inv.medId || 'অজানা')}</span><span class="font-mono text-slate-500 whitespace-nowrap">${Number(inv.totalStock) || 0} pcs</span></div>`).join('') : '<div class="text-xs text-slate-400 py-2">শূন্য movement item নেই</div>'}
+      ` : emptyRow('Inventory ডেটা নেই')}
     </div>`;
 }
 
@@ -475,7 +479,11 @@ function setDashboardSectionView(view) {
   const allowed = ['all', 'accounting', 'stock'];
   if (!allowed.includes(view)) return;
   APP_STATE.dashboardSectionView = view;
-  renderDashboardModule();
+  document.querySelectorAll('[data-dashboard-view]').forEach(section => {
+    section.classList.toggle('hidden', view !== 'all' && section.dataset.dashboardView !== view);
+  });
+  const switcher = document.getElementById('dashboard-section-switcher');
+  if (switcher) switcher.outerHTML = renderDashboardSectionSwitcher();
 }
 
 function renderDashboardSectionSwitcher() {
@@ -486,18 +494,32 @@ function renderDashboardSectionSwitcher() {
     { value: 'stock', label: 'স্টক ও বকেয়া' },
   ];
   return `
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+    <div id="dashboard-section-switcher" class="mb-4 flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap gap-2" role="group" aria-label="Dashboard section view">
         ${options.map(option => `
           <button type="button" onclick="setDashboardSectionView('${option.value}')"
+            aria-pressed="${view === option.value}"
             class="px-3 py-1.5 text-xs rounded-full border ${view === option.value ? 'bg-brand border-brand text-white' : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300'}">${option.label}</button>`).join('')}
       </div>
       <div class="flex flex-wrap gap-2">
-        <button type="button" onclick="document.getElementById('dashboard-accounting')?.scrollIntoView({behavior:'smooth',block:'start'})" class="text-xs text-brand hover:underline">হিসাব</button>
-        <button type="button" onclick="document.getElementById('dashboard-stock')?.scrollIntoView({behavior:'smooth',block:'start'})" class="text-xs text-brand hover:underline">স্টক</button>
-        <button type="button" onclick="document.getElementById('dashboard-priority')?.scrollIntoView({behavior:'smooth',block:'start'})" class="text-xs text-brand hover:underline">পরামর্শ</button>
+        <button type="button" onclick="jumpToDashboardSection('dashboard-accounting-details', 'accounting')" class="text-xs text-brand hover:underline">হিসাব</button>
+        <button type="button" onclick="jumpToDashboardSection('dashboard-balance', 'accounting')" class="text-xs text-brand hover:underline">ব্যালান্স</button>
+        <button type="button" onclick="jumpToDashboardSection('dashboard-stock', 'stock')" class="text-xs text-brand hover:underline">স্টক</button>
+        <button type="button" onclick="jumpToDashboardSection('dashboard-priority')" class="text-xs text-brand hover:underline">পরামর্শ</button>
       </div>
     </div>`;
+}
+
+function jumpToDashboardSection(sectionId, requiredView) {
+  if (requiredView && APP_STATE.dashboardSectionView !== requiredView) {
+    setDashboardSectionView(requiredView);
+  }
+  if (!document.getElementById(sectionId) && requiredView) {
+    renderDashboardModule();
+  }
+  requestAnimationFrame(() => {
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 }
 
 function renderPriorityInsightsPanel(suggestions) {
@@ -547,8 +569,7 @@ function renderDashboardModule() {
     ${renderPriorityInsightsPanel(suggestions)}
     ${renderDashboardSectionSwitcher()}
 
-    ${showAccounting ? `
-    <section id="dashboard-accounting" class="mb-5">
+    <section id="dashboard-accounting" data-dashboard-view="accounting" class="mb-5 ${showAccounting ? '' : 'hidden'}">
     ${renderInMemoryDashboardBreakdowns(inMemorySummary)}
     <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mb-5">
       <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-2">
@@ -568,18 +589,16 @@ function renderDashboardModule() {
       </div>
     </div>
     </section>
-    ` : ''}
 
-    ${showStock ? `
-    <section id="dashboard-stock" class="mb-5">
+    <section id="dashboard-balance" data-dashboard-view="accounting" class="mb-5 ${showAccounting ? '' : 'hidden'}">
     <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 mb-5">
       <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-2">
         <i class="fa-solid fa-scale-unbalanced text-brand"></i> ব্যালান্স শিট (স্ন্যাপশট)
       </h5>
       <p class="text-[11px] text-slate-400 mb-4">নগদ ব্যালান্স (ধাপ ৩২ থেকে প্রতিটা লেনদেনে ট্র্যাক করা) + স্টক/বাকি/পাওনার বর্তমান অবস্থা — সম্পূর্ণ ইতিহাস sum করা হয় না, তাই বড় অ্যাকাউন্টেও দ্রুত ও নির্ভুল থাকে</p>
-      <div id="balance-sheet-body" class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      <div id="balance-sheet-body" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         ${Array(5).fill(0).map(() => `
-          <div class="text-center p-2">
+          <div class="text-center p-3 rounded-lg border border-slate-100 dark:border-slate-700">
             <div class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-700 animate-pulse mx-auto mb-1.5"></div>
             <div class="h-4 w-16 bg-slate-100 dark:bg-slate-700 animate-pulse rounded mx-auto mb-1"></div>
             <div class="h-3 w-14 bg-slate-100 dark:bg-slate-700 animate-pulse rounded mx-auto"></div>
@@ -587,10 +606,8 @@ function renderDashboardModule() {
       </div>
     </div>
     </section>
-    ` : ''}
 
-    ${showAccounting ? `
-    <section id="dashboard-accounting-details" class="mb-5">
+    <section id="dashboard-accounting-details" data-dashboard-view="accounting" class="mb-5 ${showAccounting ? '' : 'hidden'}">
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-2"><i class="fa-solid fa-scale-balanced text-brand"></i> মুনাফা-ক্ষতি (P&L)</h5>
@@ -641,11 +658,10 @@ function renderDashboardModule() {
       </div>
     </div>
     </section>
-    ` : ''}
 
-    ${showStock ? `
-    <section id="dashboard-stock" class="mb-5">
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
+    <section id="dashboard-stock" data-dashboard-view="stock" class="mb-5 ${showStock ? '' : 'hidden'}">
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
+      ${renderDashboardStockMovementCard(inMemorySummary)}
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-4 flex items-center gap-2"><i class="fa-solid fa-boxes-stacked text-brand"></i> স্টক অবস্থা</h5>
         <div class="flex justify-between text-sm py-1.5"><span class="text-slate-500">মোট ওষুধ</span><span class="font-mono font-bold">${APP_STATE.inventory.length} টি</span></div>
@@ -699,7 +715,6 @@ function renderDashboardModule() {
       </div>
     </div>
     </section>
-    ` : ''}
   `;
 
   refreshBalanceSheetCard(); // ✅ ধাপ ৩২.৫ — progressive load, DOM বসে যাওয়ার পর কল
@@ -717,7 +732,7 @@ async function refreshBalanceSheetCard() {
     if (!document.getElementById('balance-sheet-body')) return; // ততক্ষণে ট্যাব বদলে গেলে safe no-op
 
     if (!res.success) {
-      box.innerHTML = `<div class="col-span-2 lg:col-span-5 text-center text-xs text-slate-400 py-4">
+      box.innerHTML = `<div class="col-span-2 sm:col-span-3 lg:col-span-5 text-center text-xs text-slate-400 py-4">
         <i class="fa-solid fa-triangle-exclamation mr-1"></i> লোড করা যায়নি: ${esc(res.message || 'অজানা সমস্যা')}
       </div>`;
       return;
@@ -731,12 +746,12 @@ async function refreshBalanceSheetCard() {
       ${balanceItem('নিট পজিশন', res.netPosition, 'fa-scale-balanced', res.netPosition >= 0 ? 'text-emerald-600' : 'text-red-600', true)}
     `;
   } catch (err) {
-    box.innerHTML = `<div class="col-span-2 lg:col-span-5 text-center text-xs text-slate-400 py-4">লোড ব্যর্থ হয়েছে।</div>`;
+    box.innerHTML = `<div class="col-span-2 sm:col-span-3 lg:col-span-5 text-center text-xs text-slate-400 py-4">লোড ব্যর্থ হয়েছে।</div>`;
   }
 }
 
 function balanceItem(label, val, icon, colorClass, bold) {
-  return `<div class="text-center p-2">
+  return `<div class="text-center p-3 rounded-lg border border-slate-100 dark:border-slate-700 min-w-0">
     <div class="w-8 h-8 rounded-lg bg-slate-50 dark:bg-slate-900/30 flex items-center justify-center mx-auto mb-1.5"><i class="fa-solid ${icon} text-xs ${colorClass}"></i></div>
     <div class="font-mono ${bold ? 'font-extrabold text-base' : 'font-bold text-sm'} ${colorClass}">${val < 0 ? '−' : ''}৳${fmt(Math.abs(val))}</div>
     <div class="text-[10px] text-slate-400 mt-0.5">${esc(label)}</div>
