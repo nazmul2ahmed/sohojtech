@@ -81,6 +81,14 @@ function renderAnalyticsModule() {
       <i class="fa-solid fa-download mr-1"></i> এই মেয়াদের ডেটা লোড করুন
     </button>
     <span id="fy-load-status" class="text-xs text-slate-400"></span>
+    <div class="ml-auto flex items-center gap-2">
+      <button type="button" onclick="printAnalyticsReports()" class="px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200">
+        <i class="fa-solid fa-print mr-1"></i>প্রিন্ট
+      </button>
+      <button type="button" onclick="downloadAnalyticsReportsCsv()" class="px-3 py-1.5 text-xs border border-emerald-500 text-emerald-600 rounded-lg font-semibold">
+        <i class="fa-solid fa-file-csv mr-1"></i>CSV ডাউনলোড
+      </button>
+    </div>
   </div>
 
   ${anyCapReached && !APP_STATE.olderHistoryLoaded ? `
@@ -265,6 +273,380 @@ function buildAnalyticsStockHealth(inventory, sales, from, to, purchases = [], m
   });
 }
 
+function buildPeriodNetPLReport(from, to) {
+  const sales = (APP_STATE.sales || []).filter(s => s && s.date >= from && s.date <= to);
+  const returns = (APP_STATE.returns || []).filter(r => r && r.date >= from && r.date <= to);
+  let grossSalesRevenue = 0;
+  let grossSalesCogs = 0;
+
+  sales.forEach(sale => {
+    (sale.items || []).forEach(item => {
+      if (!item || item.isService === true) return;
+      const gross = (Number(item.qty) || 0) * (Number(item.price) || 0);
+      const discount = gross * ((Number(item.discountPct) || 0) / 100);
+      grossSalesRevenue = round2(grossSalesRevenue + gross - discount);
+      grossSalesCogs = round2(grossSalesCogs + (Number(item.qty) || 0) * (Number(item.costPrice) || 0));
+    });
+  });
+
+  const customerReturns = returns.filter(r => r.returnType === 'customer');
+  const customerReturnAmount = round2(customerReturns.reduce((sum, r) => sum + (Number(r.amount) || 0), 0));
+  const customerReturnedCogs = round2(customerReturns.reduce((sum, r) => sum + (Number(r.cost) || 0), 0));
+  const netRevenue = round2(grossSalesRevenue - customerReturnAmount);
+  const netCogs = round2(grossSalesCogs - customerReturnedCogs);
+  const grossProfit = round2(netRevenue - netCogs);
+  const manualIncomes = (APP_STATE.incomes || [])
+    .filter(i => i && i.date >= from && i.date <= to)
+    .reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
+  const operatingExpenses = (APP_STATE.expenses || [])
+    .filter(e => e && e.date >= from && e.date <= to)
+    .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+  const supplierWriteOffLoss = round2(returns
+    .filter(r => r.returnType === 'supplier' && r.reason === 'ধ্বংস')
+    .reduce((sum, r) => sum + (Number(r.amount) || 0), 0));
+  const netProfit = round2(grossProfit + manualIncomes - operatingExpenses - supplierWriteOffLoss);
+
+  return {
+    grossSalesRevenue, grossSalesCogs, customerReturnAmount, customerReturnedCogs,
+    netRevenue, netCogs, grossProfit,
+    manualIncomes: round2(manualIncomes),
+    operatingExpenses: round2(operatingExpenses),
+    supplierWriteOffLoss, netProfit,
+  };
+}
+
+function buildCustomerAgingReport(asOfDate = todayStr()) {
+  const asOf = parseAnalyticsDateOnly(asOfDate);
+  if (!asOf) return { customers: [], buckets: { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 }, totalReceivable: 0 };
+
+  const buckets = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 };
+  const customers = [];
+
+  (APP_STATE.customers || []).filter(customer => customer && Number(customer.due) > 0).forEach(customer => {
+    const lots = [];
+    (APP_STATE.openingEntries || [])
+      .filter(entry => entry && entry.category === 'গ্রাহক বাকি' && entry.clientId === customer.id)
+      .forEach(entry => {
+        const amount = round2(Number(entry.amount) || 0);
+        if (amount > 0 && (!entry.date || entry.date <= asOfDate)) {
+          lots.push({ date: entry.date || '1970-01-01', amount });
+        }
+      });
+
+    (APP_STATE.sales || [])
+      .filter(sale => sale && sale.customerId === customer.id && sale.date <= asOfDate)
+      .forEach(sale => {
+        const amount = round2(Number(sale.due) || 0);
+        if (amount > 0) lots.push({ date: sale.date, amount });
+      });
+
+    const reductions = [];
+    (APP_STATE.payments || [])
+      .filter(payment => payment && payment.customerId === customer.id && payment.date <= asOfDate)
+      .forEach(payment => reductions.push({ date: payment.date, amount: round2(Number(payment.amount) || 0) }));
+    (APP_STATE.returns || [])
+      .filter(ret => ret && ret.returnType === 'customer'
+        && ret.partyId === customer.id
+        && ret.refundMethod === 'বাকি সমন্বয়'
+        && ret.date <= asOfDate)
+      .forEach(ret => reductions.push({ date: ret.date, amount: round2(Number(ret.amount) || 0) }));
+
+    lots.sort((a, b) => a.date.localeCompare(b.date));
+    reductions.sort((a, b) => a.date.localeCompare(b.date));
+    reductions.forEach(reduction => {
+      let remaining = reduction.amount;
+      for (const lot of lots) {
+        if (remaining <= 0 || lot.date > reduction.date) continue;
+        const taken = Math.min(lot.amount, remaining);
+        lot.amount = round2(lot.amount - taken);
+        remaining = round2(remaining - taken);
+      }
+    });
+
+    let remainingDue = round2(Number(customer.due) || 0);
+    const allocatedBeforeReconcile = round2(lots.reduce((sum, lot) => sum + Math.max(0, lot.amount), 0));
+    if (allocatedBeforeReconcile !== remainingDue) {
+      if (allocatedBeforeReconcile > remainingDue) {
+        let excess = round2(allocatedBeforeReconcile - remainingDue);
+        for (const lot of lots) {
+          if (excess <= 0) break;
+          const taken = Math.min(lot.amount, excess);
+          lot.amount = round2(lot.amount - taken);
+          excess = round2(excess - taken);
+        }
+      } else {
+        const oldest = lots.length ? lots[0] : { date: asOfDate, amount: 0 };
+        if (!lots.length) lots.push(oldest);
+        oldest.amount = round2(oldest.amount + remainingDue - allocatedBeforeReconcile);
+      }
+    }
+
+    const customerBuckets = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 };
+    let oldestDate = null;
+    lots.forEach(lot => {
+      const amount = round2(Math.max(0, lot.amount));
+      if (amount <= 0) return;
+      const lotDate = parseAnalyticsDateOnly(lot.date);
+      const ageDays = lotDate
+        ? Math.max(0, Math.floor((asOf.timestamp - lotDate.timestamp) / 86400000))
+        : 999;
+      const bucket = ageDays <= 30 ? '0-30'
+        : ageDays <= 60 ? '31-60'
+          : ageDays <= 90 ? '61-90'
+            : '90+';
+      customerBuckets[bucket] = round2(customerBuckets[bucket] + amount);
+      buckets[bucket] = round2(buckets[bucket] + amount);
+      if (!oldestDate || lot.date < oldestDate) oldestDate = lot.date;
+    });
+
+    const totalAllocated = round2(Object.values(customerBuckets).reduce((sum, amount) => sum + amount, 0));
+    if (totalAllocated !== remainingDue) {
+      const difference = round2(remainingDue - totalAllocated);
+      if (difference > 0) customerBuckets['90+'] = round2(customerBuckets['90+'] + difference);
+      else {
+        let excess = Math.abs(difference);
+        for (const key of ['90+', '61-90', '31-60', '0-30']) {
+          if (excess <= 0) break;
+          const taken = Math.min(customerBuckets[key], excess);
+          customerBuckets[key] = round2(customerBuckets[key] - taken);
+          excess = round2(excess - taken);
+        }
+      }
+      // Keep report buckets reconciled at the grand-total level too.
+      for (const key of Object.keys(buckets)) buckets[key] = round2(buckets[key]);
+    }
+
+    const reconciledCustomerTotal = round2(Object.values(customerBuckets).reduce((sum, amount) => sum + amount, 0));
+    const paymentRows = (APP_STATE.payments || [])
+      .filter(payment => payment && payment.customerId === customer.id && payment.date <= asOfDate)
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const lastPayment = paymentRows[0] || null;
+    const oldestParsed = parseAnalyticsDateOnly(oldestDate);
+    const daysOverdue = oldestParsed
+      ? Math.max(0, Math.floor((asOf.timestamp - oldestParsed.timestamp) / 86400000))
+      : null;
+
+    customers.push({
+      id: customer.id,
+      name: customer.name || 'নাম নেই',
+      phone: customer.phone || '',
+      due: reconciledCustomerTotal,
+      buckets: customerBuckets,
+      oldestInvoiceDate: oldestDate,
+      daysOverdue,
+      lastPaymentDate: lastPayment?.date || null,
+      lastPaymentAmount: lastPayment ? Number(lastPayment.amount) || 0 : null,
+    });
+  });
+
+  // Rebuild grand totals directly from reconciled customer rows.
+  const grandBuckets = { '0-30': 0, '31-60': 0, '61-90': 0, '90+' : 0 };
+  customers.forEach(customer => {
+    Object.keys(grandBuckets).forEach(key => {
+      grandBuckets[key] = round2(grandBuckets[key] + (customer.buckets[key] || 0));
+    });
+  });
+  const totalReceivable = round2(customers.reduce((sum, customer) => sum + customer.due, 0));
+  customers.sort((a, b) => b.due - a.due);
+  return { customers, buckets: grandBuckets, totalReceivable };
+}
+
+function buildSupplierPurchaseReport(from, to) {
+  const periodPurchases = (APP_STATE.purchases || []).filter(p => p && p.date >= from && p.date <= to);
+  const periodReturns = (APP_STATE.returns || []).filter(r => r && r.returnType === 'supplier' && r.date >= from && r.date <= to);
+  let cashPurchases = 0;
+  let duePurchases = 0;
+  let purchaseCashCount = 0;
+  let purchaseDueCount = 0;
+
+  periodPurchases.forEach(purchase => {
+    const total = round2(Number(purchase.totalCost) || 0);
+    if (purchase.paymentType === 'নগদ') {
+      purchaseCashCount += 1;
+      cashPurchases = round2(cashPurchases + total);
+    } else {
+      purchaseDueCount += 1;
+      duePurchases = round2(duePurchases + total);
+    }
+  });
+
+  const supplierReturnPayable = round2(periodReturns
+    .filter(r => r.reason === 'ফেরত' && r.refundMethod === 'পাওনা সমন্বয়')
+    .reduce((sum, r) => sum + (Number(r.amount) || 0), 0));
+  const supplierReturnCash = round2(periodReturns
+    .filter(r => r.reason === 'ফেরত' && r.refundMethod === 'নগদ ফেরত')
+    .reduce((sum, r) => sum + (Number(r.amount) || 0), 0));
+  const supplierWriteOff = round2(periodReturns
+    .filter(r => r.reason === 'ধ্বংস')
+    .reduce((sum, r) => sum + (Number(r.amount) || 0), 0));
+
+  const itemMap = {};
+  periodPurchases.forEach(purchase => {
+    (purchase.items || []).forEach(item => {
+      const name = item.brand || item.name || item.medId || 'অজানা';
+      if (!itemMap[name]) itemMap[name] = { name, qty: 0, value: 0 };
+      itemMap[name].qty += Number(item.qty) || 0;
+      itemMap[name].value = round2(itemMap[name].value + (Number(item.qty) || 0) * (Number(item.purchasePrice) || 0));
+    });
+  });
+
+  const suppliers = (APP_STATE.suppliers || []).map(supplier => {
+    const supplierPayments = (APP_STATE.supplierPayments || [])
+      .filter(payment => payment && payment.supplierId === supplier.id)
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const periodSupplierPurchases = periodPurchases.filter(p => p.supplierId === supplier.id);
+    return {
+      id: supplier.id,
+      name: supplier.name || supplier.id || 'নাম নেই',
+      phone: supplier.phone || '',
+      totalPayable: round2(Number(supplier.totalPayable) || 0),
+      totalPaid: round2(Number(supplier.totalPaid) || 0),
+      lastPaymentDate: supplierPayments[0]?.date || null,
+      lastPaymentAmount: supplierPayments[0] ? Number(supplierPayments[0].amount) || 0 : null,
+      periodPurchaseCount: periodSupplierPurchases.length,
+      periodPurchaseValue: round2(periodSupplierPurchases.reduce((sum, p) => sum + (Number(p.totalCost) || 0), 0)),
+    };
+  }).sort((a, b) => b.totalPayable - a.totalPayable || b.periodPurchaseValue - a.periodPurchaseValue);
+
+  const topItems = Object.values(itemMap).sort((a, b) => b.qty - a.qty || b.value - a.value).slice(0, 10);
+  return {
+    periodPurchases,
+    periodPurchaseCount: periodPurchases.length,
+    periodPurchaseValue: round2(periodPurchases.reduce((sum, p) => sum + (Number(p.totalCost) || 0), 0)),
+    purchaseCashCount, purchaseDueCount, cashPurchases, duePurchases,
+    supplierReturnPayable, supplierReturnCash, supplierWriteOff,
+    suppliers, topItems,
+  };
+}
+
+function buildAnalyticsReportCsv(from, to) {
+  const pl = buildPeriodNetPLReport(from, to);
+  const aging = buildCustomerAgingReport(to);
+  const supplierReport = buildSupplierPurchaseReport(from, to);
+  const stockHealth = buildAnalyticsStockHealth(
+    APP_STATE.inventory, APP_STATE.sales, from, to, APP_STATE.purchases, APP_STATE.medicines
+  ).slice().sort(compareAnalyticsLongestUnsold);
+
+  const rows = [
+    ['Period Net P&L Statement', `${from} - ${to}`],
+    ['Gross Sales Revenue', pl.grossSalesRevenue],
+    ['Customer Return Amount', pl.customerReturnAmount],
+    ['Net Revenue', pl.netRevenue],
+    ['Gross Sales COGS', pl.grossSalesCogs],
+    ['Customer Returned COGS', pl.customerReturnedCogs],
+    ['Net COGS', pl.netCogs],
+    ['Gross Profit', pl.grossProfit],
+    ['Manual Income', pl.manualIncomes],
+    ['Operating Expenses', pl.operatingExpenses],
+    ['Supplier Write-off Loss', pl.supplierWriteOffLoss],
+    ['Net Profit / Loss', pl.netProfit],
+    [],
+    ['Customer Due Aging'],
+    ['Customer', 'Phone', 'Current Due', '0-30', '31-60', '61-90', '90+', 'Oldest Invoice', 'Days Overdue', 'Last Payment Date', 'Last Payment Amount'],
+  ];
+  aging.customers.forEach(customer => rows.push([
+    customer.name, customer.phone, customer.due,
+    customer.buckets['0-30'], customer.buckets['31-60'], customer.buckets['61-90'], customer.buckets['90+'],
+    customer.oldestInvoiceDate || '', customer.daysOverdue ?? '', customer.lastPaymentDate || '', customer.lastPaymentAmount ?? '',
+  ]));
+  rows.push(['Total Receivable', '', aging.totalReceivable, aging.buckets['0-30'], aging.buckets['31-60'], aging.buckets['61-90'], aging.buckets['90+']]);
+  rows.push([], ['Supplier Payable & Purchases']);
+  rows.push(['Supplier', 'Phone', 'Current Payable', 'Total Paid', 'Last Payment Date', 'Last Payment Amount', 'Period Purchase Count', 'Period Purchase Value']);
+  supplierReport.suppliers.forEach(supplier => rows.push([
+    supplier.name, supplier.phone, supplier.totalPayable, supplier.totalPaid,
+    supplier.lastPaymentDate || '', supplier.lastPaymentAmount ?? '',
+    supplier.periodPurchaseCount, supplier.periodPurchaseValue,
+  ]));
+  rows.push(
+    ['Period Purchase Count', supplierReport.periodPurchaseCount],
+    ['Period Purchase Value', supplierReport.periodPurchaseValue],
+    ['Cash Purchases', supplierReport.purchaseCashCount, supplierReport.cashPurchases],
+    ['Due Purchases', supplierReport.purchaseDueCount, supplierReport.duePurchases],
+    ['Supplier Returns - Payable Adjustment', supplierReport.supplierReturnPayable],
+    ['Supplier Returns - Cash', supplierReport.supplierReturnCash],
+    ['Supplier Write-offs', supplierReport.supplierWriteOff],
+    [],
+    ['Stock Health / Longest Unsold'],
+    ['Medicine', 'Stock', 'Cost Value', 'Velocity / day', 'Last Sold', 'Days Since Last Sold', 'Never Sold', 'Dead', 'Slow', 'Expiry Days', 'Suggested Reorder Qty'],
+  );
+  stockHealth.forEach(inv => rows.push([
+    inv.brand || inv.medId, inv.stock, inv.costValue || 0, inv.velocity,
+    inv.lastSoldDate, inv.daysSinceLastSold ?? '', inv.neverSold ? 'Yes' : 'No',
+    inv.isDead ? 'Yes' : 'No', inv.isSlow ? 'Yes' : 'No', inv.daysLeft ?? '',
+    inv.suggestedReorderQty ?? '',
+  ]));
+  return buildCsvText(rows);
+}
+
+function downloadAnalyticsReportsCsv() {
+  const from = APP_STATE.anaFrom || todayStr();
+  const to = APP_STATE.anaTo || todayStr();
+  downloadCsvFile(buildAnalyticsReportCsv(from, to), `analytics-reports_${from}_${to}.csv`);
+  toast('Analytics CSV ডাউনলোড হয়েছে।', 's');
+}
+
+function printAnalyticsReports() {
+  const from = APP_STATE.anaFrom || todayStr();
+  const to = APP_STATE.anaTo || todayStr();
+  const pl = buildPeriodNetPLReport(from, to);
+  const aging = buildCustomerAgingReport(to);
+  const supplierReport = buildSupplierPurchaseReport(from, to);
+  const stockHealth = buildAnalyticsStockHealth(
+    APP_STATE.inventory, APP_STATE.sales, from, to, APP_STATE.purchases, APP_STATE.medicines
+  ).slice().sort(compareAnalyticsLongestUnsold);
+
+  const plRows = [
+    ['মোট বিক্রয় (Gross Sales)', pl.grossSalesRevenue],
+    ['কাস্টমার রিটার্ন', -pl.customerReturnAmount],
+    ['Net Revenue', pl.netRevenue],
+    ['Gross Sales COGS', pl.grossSalesCogs],
+    ['Customer Returned COGS', -pl.customerReturnedCogs],
+    ['Net COGS', pl.netCogs],
+    ['Gross Profit', pl.grossProfit],
+    ['Manual Income', pl.manualIncomes],
+    ['Operating Expenses', -pl.operatingExpenses],
+    ['Supplier Write-off Loss', -pl.supplierWriteOffLoss],
+    ['Net Profit / Loss', pl.netProfit],
+  ];
+
+  const printWindow = window.open('', '_blank', 'width=1100,height=800');
+  if (!printWindow) return toast('Print popup ব্লক হয়েছে।', 'w');
+  const style = `<style>
+    body{font-family:Arial,sans-serif;color:#1e293b;padding:24px;font-size:12px}
+    h1,h2,h3{margin:8px 0} table{width:100%;border-collapse:collapse;margin:8px 0 18px}
+    th,td{border:1px solid #cbd5e1;padding:6px;text-align:left} th{background:#f1f5f9}
+    td.num{text-align:right} .muted{color:#64748b} .page{page-break-after:always}
+  </style>`;
+  printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Analytics Report</title>${style}</head><body>
+    <h1>${esc(APP_STATE.pharmacyName || 'ফার্মেসি')} — Analytics Report</h1>
+    <p class="muted">${esc(from)} থেকে ${esc(to)}</p>
+    <h2>Period Net P&L</h2>
+    <table><tbody>${plRows.map(([label, value]) => `<tr><td>${esc(label)}</td><td class="num">৳${esc(fmt(value))}</td></tr>`).join('')}</tbody></table>
+    <h2>Customer Due Aging</h2>
+    <p><strong>Total Receivable:</strong> ৳${esc(fmt(aging.totalReceivable))} —
+      0–30: ৳${esc(fmt(aging.buckets['0-30']))},
+      31–60: ৳${esc(fmt(aging.buckets['31-60']))},
+      61–90: ৳${esc(fmt(aging.buckets['61-90']))},
+      90+: ৳${esc(fmt(aging.buckets['90+']))}</p>
+    <table><thead><tr><th>Customer</th><th>Due</th><th>0–30</th><th>31–60</th><th>61–90</th><th>90+</th><th>Oldest</th><th>Days</th><th>Last Payment</th></tr></thead><tbody>
+      ${aging.customers.map(c => `<tr><td>${esc(c.name)}</td><td class="num">৳${esc(fmt(c.due))}</td><td class="num">${esc(fmt(c.buckets['0-30']))}</td><td class="num">${esc(fmt(c.buckets['31-60']))}</td><td class="num">${esc(fmt(c.buckets['61-90']))}</td><td class="num">${esc(fmt(c.buckets['90+']))}</td><td>${esc(c.oldestInvoiceDate || '')}</td><td>${esc(c.daysOverdue ?? '')}</td><td>${esc(c.lastPaymentDate || '')}</td></tr>`).join('') || '<tr><td colspan="9">কোনো বকেয়া নেই</td></tr>'}
+    </tbody></table>
+    <h2>Supplier Payable & Purchases</h2>
+    <p><strong>${supplierReport.periodPurchaseCount} purchases:</strong> ৳${esc(fmt(supplierReport.periodPurchaseValue))} —
+      Cash: ৳${esc(fmt(supplierReport.cashPurchases))}, Due: ৳${esc(fmt(supplierReport.duePurchases))}</p>
+    <table><thead><tr><th>Supplier</th><th>Current Payable</th><th>Total Paid</th><th>Last Payment</th><th>Period Purchases</th><th>Period Value</th></tr></thead><tbody>
+      ${supplierReport.suppliers.map(s => `<tr><td>${esc(s.name)}</td><td class="num">৳${esc(fmt(s.totalPayable))}</td><td class="num">৳${esc(fmt(s.totalPaid))}</td><td>${esc(s.lastPaymentDate || '')}</td><td>${s.periodPurchaseCount}</td><td class="num">৳${esc(fmt(s.periodPurchaseValue))}</td></tr>`).join('') || '<tr><td colspan="6">কোনো সরবরাহকারী নেই</td></tr>'}
+    </tbody></table>
+    <h2>Stock Health / Longest Unsold</h2>
+    <table><thead><tr><th>Medicine</th><th>Stock</th><th>Cost</th><th>Velocity/day</th><th>Last Sold</th><th>Age</th><th>Dead</th><th>Slow</th><th>Expiry Days</th></tr></thead><tbody>
+      ${stockHealth.map(inv => `<tr><td>${esc(inv.brand || inv.medId)}</td><td>${esc(inv.stock)}</td><td class="num">৳${esc(fmt(inv.costValue || 0))}</td><td>${esc(fmt(inv.velocity))}</td><td>${esc(inv.lastSoldDate)}</td><td>${esc(inv.daysSinceLastSold ?? '')}</td><td>${inv.isDead ? 'Yes' : 'No'}</td><td>${inv.isSlow ? 'Yes' : 'No'}</td><td>${esc(inv.daysLeft ?? '')}</td></tr>`).join('') || '<tr><td colspan="9">কোনো stocked item নেই</td></tr>'}
+    </tbody></table>
+  </body></html>`);
+  printWindow.document.close();
+  printWindow.focus();
+  printWindow.print();
+}
+
 function setAnalyticsStockFilter(filter) {
   const allowed = ['all', 'dead', 'slow', 'expired', 'expiry30', 'expiry60', 'expiry90', 'longest'];
   if (!allowed.includes(filter)) {
@@ -415,6 +797,9 @@ function renderAnaBody() {
   const manualIncomeTotal = round2(manualIncomeList.reduce((sum, [, amount]) => sum + amount, 0));
   const expenseCategoryTotal = round2(expenseCategoryList.reduce((sum, [, amount]) => sum + amount, 0));
   const purchaseSupplierTotal = round2(purchaseSupplierListAll.reduce((sum, [, value]) => sum + value.total, 0));
+  const periodNetPL = buildPeriodNetPLReport(from, to);
+  const customerAging = buildCustomerAgingReport(to);
+  const supplierPurchaseReport = buildSupplierPurchaseReport(from, to);
   const stockHealth = buildAnalyticsStockHealth(
     APP_STATE.inventory, APP_STATE.sales, from, to, APP_STATE.purchases, APP_STATE.medicines
   );
@@ -487,6 +872,74 @@ function renderAnaBody() {
       ${statCard('COGS', '৳' + fmtK(cogs), 'fa-boxes-stacked', 'orange')}
       ${statCard('গ্রস প্রফিট', '৳' + fmtK(grossProfit), 'fa-chart-line', 'green')}
       ${statCard('ইনভয়েস সংখ্যা', sales.length + ' টি', 'fa-receipt', 'red')}
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-scale-balanced text-brand mr-1"></i> পিরিয়ড নেট লাভ-ক্ষতি</h5>
+        <p class="text-[11px] text-slate-400 mb-3">${esc(from)} — ${esc(to)}</p>
+        ${[
+          ['মোট বিক্রয় (Gross Sales)', periodNetPL.grossSalesRevenue, 'text-slate-700 dark:text-slate-200'],
+          ['বিয়োগ: কাস্টমার রিটার্ন', -periodNetPL.customerReturnAmount, 'text-red-600'],
+          ['Net Revenue', periodNetPL.netRevenue, 'text-emerald-600'],
+          ['বিয়োগ: Gross Sales COGS', -periodNetPL.grossSalesCogs, 'text-orange-600'],
+          ['যোগ: রিটার্ন COGS ফেরত', periodNetPL.customerReturnedCogs, 'text-emerald-600'],
+          ['Net COGS', periodNetPL.netCogs, 'text-slate-700 dark:text-slate-200'],
+          ['Gross Profit', periodNetPL.grossProfit, 'text-blue-600'],
+          ['যোগ: Manual Income', periodNetPL.manualIncomes, 'text-emerald-600'],
+          ['বিয়োগ: Operating Expense', -periodNetPL.operatingExpenses, 'text-orange-600'],
+          ['বিয়োগ: Supplier Write-off Loss', -periodNetPL.supplierWriteOffLoss, 'text-red-600'],
+        ].map(([label, value, color]) => `
+          <div class="flex justify-between gap-3 text-xs py-1 border-b border-slate-100 dark:border-slate-700/50">
+            <span class="text-slate-500">${esc(label)}</span>
+            <span class="font-mono font-bold ${color}">৳${fmt(value)}</span>
+          </div>`).join('')}
+        <div class="flex justify-between gap-3 text-sm pt-3">
+          <span class="font-bold text-slate-700 dark:text-slate-200">Net Profit / Loss</span>
+          <span class="font-mono font-extrabold ${periodNetPL.netProfit >= 0 ? 'text-emerald-600' : 'text-red-600'}">৳${fmt(periodNetPL.netProfit)}</span>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-user-clock text-brand mr-1"></i> কাস্টমার বকেয়া ও এজিং</h5>
+        <p class="text-[11px] text-slate-400 mb-3">Invoice তারিখ, FIFO বকেয়া ও current due reconciliation</p>
+        <div class="text-lg font-extrabold font-mono text-red-600 mb-3">৳${fmt(customerAging.totalReceivable)}</div>
+        ${[
+          ['০–৩০ দিন', customerAging.buckets['0-30']],
+          ['৩১–৬০ দিন', customerAging.buckets['31-60']],
+          ['৬১–৯০ দিন', customerAging.buckets['61-90']],
+          ['৯০+ দিন', customerAging.buckets['90+']],
+        ].map(([label, value]) => `
+          <div class="flex justify-between gap-3 text-xs py-1"><span class="text-slate-500">${label}</span><span class="font-mono font-bold">৳${fmt(value)}</span></div>`).join('')}
+        <div class="max-h-44 overflow-y-auto mt-3 border-t border-slate-200 dark:border-slate-700">
+          ${customerAging.customers.length ? customerAging.customers.map(customer => `
+            <div class="py-2 border-b border-slate-100 dark:border-slate-700/50">
+              <div class="flex justify-between gap-2 text-xs"><span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(customer.name)}</span><span class="font-mono font-bold text-red-600">৳${fmt(customer.due)}</span></div>
+              <div class="text-[10px] text-slate-400">${esc(customer.oldestInvoiceDate || 'Opening/current due')}${customer.daysOverdue !== null ? ` · ${customer.daysOverdue} দিন` : ''}${customer.lastPaymentDate ? ` · শেষ আদায় ${esc(customer.lastPaymentDate)} ৳${fmt(customer.lastPaymentAmount || 0)}` : ' · কোনো পেমেন্ট নেই'}</div>
+            </div>`).join('') : emptyRow('কোনো বকেয়া নেই')}
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
+        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-truck-field text-brand mr-1"></i> সাপ্লায়ার বকেয়া ও ক্রয়</h5>
+        <p class="text-[11px] text-slate-400 mb-3">${supplierPurchaseReport.periodPurchaseCount} purchase · ৳${fmtK(supplierPurchaseReport.periodPurchaseValue)}</p>
+        <div class="grid grid-cols-2 gap-2 mb-3">
+          <div class="rounded-lg bg-slate-50 dark:bg-slate-900/30 p-2"><div class="text-[10px] text-slate-400">Cash Purchase</div><div class="font-mono font-bold text-xs">${supplierPurchaseReport.purchaseCashCount} টি · ৳${fmtK(supplierPurchaseReport.cashPurchases)}</div></div>
+          <div class="rounded-lg bg-slate-50 dark:bg-slate-900/30 p-2"><div class="text-[10px] text-slate-400">Due Purchase</div><div class="font-mono font-bold text-xs">${supplierPurchaseReport.purchaseDueCount} টি · ৳${fmtK(supplierPurchaseReport.duePurchases)}</div></div>
+        </div>
+        <div class="text-[10px] text-slate-500 mb-2">পাওনা সমন্বয় ৳${fmtK(supplierPurchaseReport.supplierReturnPayable)} · নগদ রিটার্ন ৳${fmtK(supplierPurchaseReport.supplierReturnCash)} · Write-off ৳${fmtK(supplierPurchaseReport.supplierWriteOff)}</div>
+        <div class="max-h-44 overflow-y-auto border-t border-slate-200 dark:border-slate-700">
+          ${supplierPurchaseReport.suppliers.length ? supplierPurchaseReport.suppliers.map(supplier => `
+            <div class="py-2 border-b border-slate-100 dark:border-slate-700/50">
+              <div class="flex justify-between gap-2 text-xs"><span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(supplier.name)}</span><span class="font-mono font-bold text-amber-600">৳${fmt(supplier.totalPayable)}</span></div>
+              <div class="text-[10px] text-slate-400">Paid ৳${fmt(supplier.totalPaid)} · ${supplier.periodPurchaseCount} purchase · ৳${fmt(supplier.periodPurchaseValue)}${supplier.lastPaymentDate ? ` · শেষ পেমেন্ট ${esc(supplier.lastPaymentDate)}` : ''}</div>
+            </div>`).join('') : emptyRow('কোনো সরবরাহকারী নেই')}
+        </div>
+        ${supplierPurchaseReport.topItems.length ? `<div class="mt-3 pt-2 border-t border-slate-200 dark:border-slate-700">
+          <div class="text-[10px] font-semibold text-slate-500 mb-1">টপ Purchased Items</div>
+          ${supplierPurchaseReport.topItems.slice(0, 5).map(item => `<div class="flex justify-between gap-2 text-[10px] py-0.5"><span class="truncate">${esc(item.name)}</span><span class="font-mono">${fmt(item.qty)} pcs · ৳${fmtK(item.value)}</span></div>`).join('')}
+        </div>` : ''}
+      </div>
     </div>
 
     <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 mb-4">

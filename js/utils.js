@@ -30,6 +30,30 @@ function esc(s) {
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// CSV export escaping — HTML esc() থেকে আলাদা: quoted field-এর ভিতরের
+// সব double quote দু'বার করা হয় এবং comma/newline সঠিকভাবে কোটেড থাকে।
+function escapeCsvField(value) {
+  return `"${String(value == null ? '' : value).replace(/"/g, '""')}"`;
+}
+
+function buildCsvText(rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .map(row => (Array.isArray(row) ? row : []).map(escapeCsvField).join(','))
+    .join('\r\n');
+}
+
+function downloadCsvFile(csvText, fileName) {
+  const blob = new Blob(['\ufeff' + String(csvText || '')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 // MM/YYYY ফরম্যাট থেকে Date object — Expiry alert-এর জন্য দরকার
 function parseExpiryDate(exp) {
   if (!exp) return null;
