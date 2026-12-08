@@ -148,8 +148,9 @@ function compareAnalyticsExpiryFirst(a, b) {
   return a.daysLeft - b.daysLeft || (Number(b.costValue) || 0) - (Number(a.costValue) || 0);
 }
 
-function buildAnalyticsStockHealth(inventory, sales, from, to, purchases = [], medicines = []) {
+function buildAnalyticsStockHealth(inventory, sales, from, to, purchases = [], medicines = [], options = {}) {
   const safeArray = value => Array.isArray(value) ? value : [];
+  const includeZeroStock = options && options.includeZeroStock === true;
   const fromTime = Date.parse(`${from}T00:00:00Z`);
   const toTime = Date.parse(`${to}T00:00:00Z`);
   const windowDays = Number.isFinite(fromTime) && Number.isFinite(toTime)
@@ -188,7 +189,12 @@ function buildAnalyticsStockHealth(inventory, sales, from, to, purchases = [], m
   const deadThresholdDays = getAnalyticsDeadThresholdDays();
   const localToday = new Date();
   localToday.setHours(0, 0, 0, 0);
-  return safeArray(inventory).filter(inv => inv && inv.medId && Number(inv.totalStock) > 0).map(inv => {
+  return safeArray(inventory).filter(inv => {
+    if (!inv || !inv.medId) return false;
+    const stock = Number(inv.totalStock) || 0;
+    return includeZeroStock ? stock >= 0 : stock > 0;
+  })
+    .map(inv => {
     const summary = salesByMedicine.get(inv.medId) || { soldQty: 0, lastSoldDate: '' };
     const stock = Number(inv.totalStock) || 0;
     const soldQty = summary.soldQty;

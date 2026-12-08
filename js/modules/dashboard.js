@@ -142,7 +142,7 @@ function computeDashboardMetrics(state) {
 
   // ✅ নতুন — ইতিমধ্যে মেয়াদোত্তীর্ণ (patient-safety/compliance — সবচেয়ে জরুরি,
   // আগে suggestion-এর daysLeft>=0 ফিল্টারে বাদ পড়ে যেত)
-  const expiredItems = expiryAlerts.filter(m => m.daysLeft < 0);
+  const expiredItems = expiryAlerts.filter(m => m.daysLeft <= 0);
 
   return {
     netRevenue, netCogs, discountTotal, grossProfit, todayExpenseTotal, netProfit,
@@ -192,32 +192,69 @@ function computeMonthlyGrossProfit(fromDate, toDate) {
 
 function computeSmartSuggestions(state) {
   const suggestions = [];
+  const today = todayStr();
+  const stockHealth = buildAnalyticsStockHealth(
+    state.inventory,
+    state.sales,
+    addDaysStr(today, -29),
+    today,
+    state.purchases,
+    state.medicines,
+    { includeZeroStock: true }
+  );
+  const healthByMedId = new Map(stockHealth.map(row => [row.medId, row]));
+  const reorderCandidates = state.inventory
+    .filter(inv => inv.status === 'out' || inv.status === 'low')
+    .map(inv => ({ ...inv, ...healthByMedId.get(inv.medId) }));
 
-  const outStock = state.inventory.filter(m => m.status === 'out');
-  if (outStock.length > 0) {
-    suggestions.push({ icon: 'fa-ban', color: 'red', text: `${outStock.length} টি ওষুধ স্টকশূন্য — দ্রুত ক্রয় এন্ট্রি করুন।`, action: 'reorderList' });
+  const activeReorder = reorderCandidates.filter(inv =>
+    inv.isDead !== true
+    && inv.isSlow !== true
+    && (Number(inv.velocity) > 0 || (inv.daysSinceLastSold !== null && inv.daysSinceLastSold < 30))
+  ).sort((a, b) => (a.status === 'out' ? 0 : 1) - (b.status === 'out' ? 0 : 1)
+    || b.velocity - a.velocity);
+  if (activeReorder.length > 0) {
+    const outCount = activeReorder.filter(inv => inv.status === 'out').length;
+    suggestions.push({
+      icon: outCount ? 'fa-ban' : 'fa-box-open',
+      color: outCount ? 'red' : 'amber',
+      text: `${activeReorder.length} টি Active Priority রি-অর্ডার (${outCount} টি স্টকশূন্য) — বিক্রয় গতিতে পরিমাণ নির্ধারণ করুন।`,
+      action: 'reorderList',
+    });
   }
 
-  const lowStock = state.inventory.filter(m => m.status === 'low');
-  if (lowStock.length > 0) {
-    suggestions.push({ icon: 'fa-box-open', color: 'amber', text: `${lowStock.length} টি ওষুধের স্টক কমে যাচ্ছে — রি-অর্ডার করার কথা ভাবুন।`, action: 'reorderList' });
+  const slowMoving = reorderCandidates.filter(inv => inv.isSlow === true);
+  if (slowMoving.length > 0) {
+    suggestions.push({
+      icon: 'fa-hourglass-half',
+      color: 'amber',
+      text: `${slowMoving.length} টি Slow-Moving ওষুধ — অন্ধভাবে অর্ডার না করে stock coverage ও মেয়াদ যাচাই করুন।`,
+      action: 'reorderList',
+    });
   }
 
-  // ✅ ধাপ ৩৫.১ — তিন-স্তর: expired (<0, এখন আলাদা লাল ব্যানারে দেখানো হয়, এখানে
-  // যোগ হয় না যাতে ডাবল-নোটিফাই না হয়), critical (0-30), medium (30-expiryAlertDays)
-  const expiryAlertDays = state.expiryAlertDays || 90;
-  const now = new Date(); now.setHours(0, 0, 0, 0);
-  const expiryComputed = state.inventory
-    .filter(m => m.nearestExpiry)
-    .map(m => { const ed = parseExpiryDate(m.nearestExpiry); return ed ? { daysLeft: Math.ceil((ed - now) / 86400000) } : null; })
-    .filter(Boolean);
-  const criticalExpiry = expiryComputed.filter(m => m.daysLeft >= 0 && m.daysLeft <= 30);
-  const mediumExpiry = expiryComputed.filter(m => m.daysLeft > 30 && m.daysLeft <= expiryAlertDays);
-  if (criticalExpiry.length > 0) {
-    suggestions.push({ icon: 'fa-triangle-exclamation', color: 'red', text: `${criticalExpiry.length} টি ওষুধের মেয়াদ ৩০ দিনের মধ্যে শেষ হচ্ছে — আগে বিক্রি/ফেরত দেওয়ার ব্যবস্থা করুন।` });
+  const deadOrExpired = reorderCandidates.filter(inv =>
+    inv.isDead === true || (inv.daysLeft !== null && inv.daysLeft <= 0)
+  );
+  if (deadOrExpired.length > 0) {
+    suggestions.push({
+      icon: 'fa-triangle-exclamation',
+      color: 'red',
+      text: `${deadOrExpired.length} টি Dead/Never-Sold/Expired Hold-Review — অর্ডার না করে ডিসকাউন্ট, রিটার্ন বা রিপ্লেসমেন্ট বিবেচনা করুন।`,
+      action: 'reorderList',
+    });
   }
-  if (mediumExpiry.length > 0) {
-    suggestions.push({ icon: 'fa-hourglass-half', color: 'amber', text: `${mediumExpiry.length} টি ওষুধের মেয়াদ আগামী ${expiryAlertDays} দিনের মধ্যে শেষ হবে — আগেভাগে পরিকল্পনা করে রাখুন।` });
+
+  const expiredCount = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft <= 0).length;
+  const expiry30Count = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft > 0 && inv.daysLeft <= 30).length;
+  const expiry60Count = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft > 0 && inv.daysLeft <= 60).length;
+  const expiry90Count = stockHealth.filter(inv => inv.daysLeft !== null && inv.daysLeft > 0 && inv.daysLeft <= 90).length;
+  if (expiredCount + expiry30Count + expiry60Count + expiry90Count > 0) {
+    suggestions.push({
+      icon: 'fa-calendar-xmark',
+      color: 'red',
+      text: `Expiry ঝুঁকি — মেয়াদোত্তীর্ণ ${expiredCount}, ১–৩০ দিন ${expiry30Count}, ১–৬০ দিন ${expiry60Count}, ১–৯০ দিন ${expiry90Count} টি।`,
+    });
   }
 
   const dueCustomers = state.customers.filter(c => c.due > 0).sort((a, b) => b.due - a.due);

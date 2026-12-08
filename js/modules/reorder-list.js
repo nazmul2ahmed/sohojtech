@@ -14,10 +14,31 @@
 // DATA — candidates বের করা ও গ্রুপ করা
 // ────────────────────────────────────────────────────────────
 function getReorderCandidates() {
+  const to = todayStr();
+  const from = addDaysStr(to, -29);
+  const stockHealth = buildAnalyticsStockHealth(
+    APP_STATE.inventory,
+    APP_STATE.sales,
+    from,
+    to,
+    APP_STATE.purchases,
+    APP_STATE.medicines,
+    { includeZeroStock: true }
+  );
+  const healthByMedId = new Map(stockHealth.map(row => [row.medId, row]));
+
   return APP_STATE.inventory
     .filter(inv => inv.status === 'out' || inv.status === 'low')
     .map(inv => {
       const med = APP_STATE.medicines.find(m => m.id === inv.medId);
+      const health = healthByMedId.get(inv.medId) || {};
+      const isHoldExpired = health.daysLeft !== null && health.daysLeft !== undefined && health.daysLeft <= 0;
+      const hasActiveDemand = !health.isDead && !health.isSlow
+        && (Number(health.velocity) > 0 || (health.daysSinceLastSold !== null && health.daysSinceLastSold < 30));
+      const priorityClass = health.isDead || isHoldExpired ? 'hold'
+        : health.isSlow ? 'slow'
+          : hasActiveDemand ? 'active'
+            : 'hold';
       return {
         medId: inv.medId,
         brand: inv.brand,
@@ -27,10 +48,33 @@ function getReorderCandidates() {
         status: inv.status,
         preferredSupplierId: med?.preferredSupplierId || '',
         preferredRepId: med?.preferredRepId || '',
+        isDead: !!health.isDead,
+        isSlow: !!health.isSlow,
+        isExpired: isHoldExpired,
+        neverSold: !!health.neverSold,
+        daysSinceLastSold: health.daysSinceLastSold ?? null,
+        lastSoldDate: health.lastSoldDate || 'কখনো বিক্রি হয়নি',
+        daysLeft: health.daysLeft ?? null,
+        velocity: Number(health.velocity) || 0,
+        suggestedReorderQty: health.suggestedReorderQty,
+        purchaseCount: health.purchaseCount ?? 0,
+        averagePurchaseIntervalDays: health.averagePurchaseIntervalDays ?? null,
+        priorityClass,
+        hasActiveDemand,
       };
     })
-    // স্টকশূন্য আগে, তারপর স্বল্প — জরুরি আইটেম উপরে থাকবে
-    .sort((a, b) => (a.status === 'out' ? 0 : 1) - (b.status === 'out' ? 0 : 1));
+    .sort((a, b) => {
+      const classRank = { active: 0, slow: 1, hold: 2 };
+      const rankDiff = classRank[a.priorityClass] - classRank[b.priorityClass];
+      if (rankDiff) return rankDiff;
+      const outDiff = (a.status === 'out' ? 0 : 1) - (b.status === 'out' ? 0 : 1);
+      if (outDiff) return outDiff;
+      if (a.priorityClass === 'active') {
+        return b.velocity - a.velocity || (b.suggestedReorderQty || 0) - (a.suggestedReorderQty || 0);
+      }
+      if (a.neverSold !== b.neverSold) return a.neverSold ? -1 : 1;
+      return (b.daysSinceLastSold || 0) - (a.daysSinceLastSold || 0);
+    });
 }
 
 // রিটার্ন করে: { supplierGroups: [{supplierId, supplier, repGroups:[{repId,repName,repPhone,meds}], noRepMeds}], unassigned: [] }
@@ -199,6 +243,11 @@ function renderMedGroupCard({ title, phone, meds, groupKey, supplierId }) {
   // JSON রেখে সরাসরি ডেটা থেকে কাজ করে।
   const medsJson = esc(JSON.stringify(meds.map(m => ({
     medId: m.medId, brand: m.brand, doseForm: m.doseForm, strength: m.strength, status: m.status, totalStock: m.totalStock,
+    isDead: m.isDead, isSlow: m.isSlow, isExpired: m.isExpired, neverSold: m.neverSold,
+    daysSinceLastSold: m.daysSinceLastSold, lastSoldDate: m.lastSoldDate,
+    daysLeft: m.daysLeft, velocity: m.velocity, suggestedReorderQty: m.suggestedReorderQty,
+    purchaseCount: m.purchaseCount, averagePurchaseIntervalDays: m.averagePurchaseIntervalDays,
+    priorityClass: m.priorityClass, hasActiveDemand: m.hasActiveDemand,
   }))));
   const sendToPurchaseBtn = supplierId ? `
         <button type="button" class="reorder-send-purchase-btn text-emerald-600 text-xs font-semibold hover:underline whitespace-nowrap"
@@ -231,10 +280,44 @@ function renderReorderMedRow(m) {
   const statusBadge = m.status === 'out'
     ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400">শূন্য</span>`
     : `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400">স্বল্প (${m.totalStock})</span>`;
+  const priorityBadge = m.priorityClass === 'active'
+    ? '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">Active Priority Reorder</span>'
+    : m.priorityClass === 'slow'
+      ? '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">Slow-Moving · hold</span>'
+      : '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300">Dead / Hold-Review</span>';
+  const lastSoldLabel = m.neverSold
+    ? 'কখনো বিক্রি হয়নি'
+    : `সর্বশেষ বিক্রি: ${esc(m.lastSoldDate)}${m.daysSinceLastSold !== null ? ` · ${m.daysSinceLastSold} দিন আগে` : ''}`;
+  const suggestedQty = m.priorityClass === 'active'
+    ? Number(m.suggestedReorderQty) > 0 ? `${Number(m.suggestedReorderQty)} pcs প্রস্তাবিত`
+      : 'পর্যবেক্ষণ'
+    : '0 — স্বয়ংক্রিয় অর্ডার নয়';
+  const cadenceLabel = m.averagePurchaseIntervalDays === null
+    ? (m.purchaseCount ? `${m.purchaseCount}টি purchase · cadence অপর্যাপ্ত` : 'purchase history নেই')
+    : `${fmt(round2(m.averagePurchaseIntervalDays))} দিন অন্তর`;
+  let expiryBadge = '';
+  if (m.daysLeft !== null) {
+    const expiryLabel = m.daysLeft <= 0
+      ? 'মেয়াদোত্তীর্ণ'
+      : m.daysLeft <= 30 ? `Expiry ৩০ দিনের মধ্যে`
+        : m.daysLeft <= 60 ? `Expiry ৬০ দিনের মধ্যে`
+          : m.daysLeft <= 90 ? `Expiry ৯০ দিনের মধ্যে`
+            : `Expiry ${m.daysLeft} দিন`;
+    expiryBadge = `<span class="text-[10px] px-1.5 py-0.5 rounded-full ${m.daysLeft <= 60 ? 'bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'}">${expiryLabel}</span>`;
+  }
   return `
-    <div class="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded bg-slate-50 dark:bg-slate-900/30">
-      <span class="text-slate-700 dark:text-slate-200 truncate">${esc(m.brand)} ${esc(m.doseForm || '')} ${esc(m.strength || '')}</span>
-      ${statusBadge}
+    <div class="text-xs px-2 py-2 rounded bg-slate-50 dark:bg-slate-900/30">
+      <div class="flex items-start justify-between gap-2">
+        <span class="text-slate-700 dark:text-slate-200 font-semibold truncate">${esc(m.brand)} ${esc(m.doseForm || '')} ${esc(m.strength || '')}</span>
+        <div class="flex items-center gap-1 flex-wrap justify-end">${statusBadge}${priorityBadge}</div>
+      </div>
+      <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
+        <span>${suggestedQty}</span>
+        <span>Velocity ${fmt(m.velocity)} / day</span>
+        <span>${esc(cadenceLabel)}</span>
+        <span>${lastSoldLabel}</span>
+        ${expiryBadge}
+      </div>
     </div>`;
 }
 
@@ -289,8 +372,23 @@ function sendReorderGroupToPurchase(supplierId, meds) {
     const inv = APP_STATE.inventory.find(x => x.medId === m.medId);
     const med = APP_STATE.medicines.find(x => x.id === m.medId);
     const lastBatch = inv?.batches?.[0];
-    const reorderLevel = med?.reorderLevel || APP_STATE.lowStockLevel || 10;
-    const suggestedQty = Math.max(1, reorderLevel * 2 - (m.totalStock || 0));
+    const configuredReorderLevel = med?.reorderLevel === null || med?.reorderLevel === undefined || med?.reorderLevel === ''
+      ? NaN
+      : Number(med.reorderLevel);
+    const fallbackReorderLevel = APP_STATE.lowStockLevel === null || APP_STATE.lowStockLevel === undefined
+      ? NaN
+      : Number(APP_STATE.lowStockLevel);
+    const reorderLevel = Number.isFinite(configuredReorderLevel) && configuredReorderLevel >= 0
+      ? configuredReorderLevel
+      : Number.isFinite(fallbackReorderLevel) && fallbackReorderLevel >= 0 ? fallbackReorderLevel : 10;
+    const activeDemand = m.priorityClass === 'active' && m.hasActiveDemand !== false
+      && !m.isDead && !m.isSlow && !m.isExpired && !m.neverSold;
+    const sharedSuggestedQty = Number(m.suggestedReorderQty);
+    const suggestedQty = activeDemand
+      ? (Number.isFinite(sharedSuggestedQty) && sharedSuggestedQty > 0
+        ? Math.max(1, Math.ceil(sharedSuggestedQty))
+        : Math.max(1, reorderLevel - (m.totalStock || 0)))
+      : 0;
     return {
       medId: m.medId, brand: m.brand, doseForm: m.doseForm, strength: m.strength,
       qty: suggestedQty, purchasePrice: lastBatch?.cost || 0, mrp: lastBatch?.mrp || 0,
