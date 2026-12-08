@@ -1659,7 +1659,10 @@ function getCutoffDateStr() {
 // Returns dropdown ও Analytics ট্যাবে এটা ইউজারকে "পুরনো ডেটা এখনো
 // লোড হয়নি" জানাতে ব্যবহৃত হয় (দেখুন returns.js/analytics.js)।
 // ────────────────────────────────────────────────────────────
-async function apiGetCompleteData() {
+const _COMPLETE_DATA_TTL_MS=15*60*1000,_completeDataMemCache=new Map();function _getCompleteDataCacheKey(){const u=(typeof APP_STATE!=="undefined"&&APP_STATE.currentUser&&APP_STATE.currentUser.uid)||(typeof fbAuth!=="undefined"&&fbAuth.currentUser&&fbAuth.currentUser.uid)||"guest";const tn=(typeof APP_STATE!=="undefined"&&APP_STATE.activeTenantId)||u;return`sohojtech_complete_data_v1_${tn}`;}function _readCompleteDataCache(){const k=_getCompleteDataCacheKey(),n=Date.now(),m=_completeDataMemCache.get(k);if(m&&n-m.ts<_COMPLETE_DATA_TTL_MS&&m.data&&m.data.success)return{...m.data,fromCache:true};try{const r=localStorage.getItem(k);if(!r)return null;const x=JSON.parse(r);if(x&&x.ts&&n-x.ts<_COMPLETE_DATA_TTL_MS&&x.data&&x.data.success){_completeDataMemCache.set(k,x);return{...x.data,fromCache:true};}}catch(_){}return null;}function _writeCompleteDataCache(d){if(!d||!d.success)return;const k=_getCompleteDataCacheKey(),e={ts:Date.now(),data:d};_completeDataMemCache.set(k,e);try{localStorage.setItem(k,JSON.stringify(e));}catch(_){}}function clearCompleteDataCache(){const k=_getCompleteDataCacheKey();_completeDataMemCache.delete(k);try{localStorage.removeItem(k);}catch(_){}}
+async function apiGetCompleteData(options={}){
+try{if(!(options&&options.forceRefresh)){const c=_readCompleteDataCache();if(c)return c;}}catch(_){}
+
   try {
     const cutoff = getCutoffDateStr();
     const HISTORY_CAP = 8000;
