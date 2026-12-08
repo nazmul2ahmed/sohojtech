@@ -15,13 +15,170 @@ let chamberPatientSearch = '';
 let chamberPatientFilter = 'all';
 let chamberSelectedPatientKey = '';
 
-const CHAMBER_CATEGORIES = ['Ortho', 'General', 'Procedure', 'HomeCare'];
+const CHAMBER_CATEGORIES = ['Ortho', 'General', 'Procedure'];
+const HOMECARE_CATEGORIES = ['General HomeCare', 'Saline & Cannulation', 'Wound & Stitch Care', 'Catheter / NG Tube', 'Sample & Diagnostic', 'Diabetic Foot Care'];
+const ALL_CHAMBER_CATEGORIES = [...new Set([...CHAMBER_CATEGORIES, ...HOMECARE_CATEGORIES])];
+const DEFAULT_CHAMBER_REFERRAL_PARTNERS = ['উপজেলা স্বাস্থ্য কমপ্লেক্স', 'সদর হাসপাতাল', 'স্থানীয় ডায়াগনস্টিক ল্যাব', 'ফিজিওথেরাপি সেন্টার'];
+const CHAMBER_CONFIG_STORAGE_KEY = 'sohojtech_chamber_custom_lists_v1';
+
+function loadChamberCustomConfig() {
+  const fallback = {
+    chamberCategories: CHAMBER_CATEGORIES.slice(),
+    homecareCategories: HOMECARE_CATEGORIES.slice(),
+    referralPartners: DEFAULT_CHAMBER_REFERRAL_PARTNERS.slice(),
+    chamberNoteChips: CHAMBER_NOTE_CHIPS.chamber.slice(),
+    homecareNoteChips: CHAMBER_NOTE_CHIPS.home_service.slice(),
+  };
+  try {
+    const raw = localStorage.getItem(CHAMBER_CONFIG_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    const cleanArr = (arr, def) => {
+      if (!Array.isArray(arr)) return def.slice();
+      const cleaned = arr.map(x => String(x || '').trim()).filter(Boolean);
+      return cleaned.length ? [...new Set(cleaned)] : def.slice();
+    };
+    return {
+      chamberCategories: cleanArr(parsed.chamberCategories, fallback.chamberCategories),
+      homecareCategories: cleanArr(parsed.homecareCategories, fallback.homecareCategories),
+      referralPartners: cleanArr(parsed.referralPartners, fallback.referralPartners),
+      chamberNoteChips: cleanArr(parsed.chamberNoteChips, fallback.chamberNoteChips),
+      homecareNoteChips: cleanArr(parsed.homecareNoteChips, fallback.homecareNoteChips),
+    };
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function saveChamberCustomConfig(cfg) {
+  try {
+    localStorage.setItem(CHAMBER_CONFIG_STORAGE_KEY, JSON.stringify(cfg));
+  } catch (_) {}
+}
+
+function getChamberCategoriesForDomain(domain, extraVal) {
+  const cfg = loadChamberCustomConfig();
+  const base = domain === 'home_service' ? cfg.homecareCategories : cfg.chamberCategories;
+  const extra = String(extraVal || '').trim();
+  return extra && !base.includes(extra) ? [...base, extra] : base.slice();
+}
+
+function getChamberReferralPartners(extraVal) {
+  const cfg = loadChamberCustomConfig();
+  const extra = String(extraVal || '').trim();
+  return extra && !cfg.referralPartners.includes(extra) ? [...cfg.referralPartners, extra] : cfg.referralPartners.slice();
+}
+
+function addChamberListItem(listKind, inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const val = String(input.value || '').trim();
+  if (!val) return toast('আগে নাম লিখুন।', 'w');
+  const cfg = loadChamberCustomConfig();
+  const key = listKind === 'homecare'
+    ? 'homecareCategories'
+    : (listKind === 'partner'
+      ? 'referralPartners'
+      : (listKind === 'note_chamber'
+        ? 'chamberNoteChips'
+        : (listKind === 'note_homecare' ? 'homecareNoteChips' : 'chamberCategories')));
+  if (!cfg[key].includes(val)) {
+    cfg[key].push(val);
+    saveChamberCustomConfig(cfg);
+  }
+  input.value = '';
+  const domain = (document.getElementById('chamber-service-domain') && document.getElementById('chamber-service-domain').value) || 'chamber';
+  renderChamberCategoryOptions(domain, listKind !== 'partner' ? val : '');
+  renderChamberReferralPartnerDatalist(listKind === 'partner' ? val : '');
+  renderChamberCustomListManager();
+  renderChamberNoteChips();
+  toast('লিস্টে যুক্ত হয়েছে।', 's');
+}
+
+function removeChamberListItem(listKind, itemVal) {
+  const cfg = loadChamberCustomConfig();
+  const key = listKind === 'homecare'
+    ? 'homecareCategories'
+    : (listKind === 'partner'
+      ? 'referralPartners'
+      : (listKind === 'note_chamber'
+        ? 'chamberNoteChips'
+        : (listKind === 'note_homecare' ? 'homecareNoteChips' : 'chamberCategories')));
+  const next = cfg[key].filter(x => x !== itemVal);
+  if (!next.length) return toast('অন্তত একটি আইটেম রাখা দরকার।', 'w');
+  cfg[key] = next;
+  saveChamberCustomConfig(cfg);
+  const domain = (document.getElementById('chamber-service-domain') && document.getElementById('chamber-service-domain').value) || 'chamber';
+  renderChamberCategoryOptions(domain);
+  renderChamberReferralPartnerDatalist();
+  renderChamberCustomListManager();
+  renderChamberNoteChips();
+  toast('লিস্ট থেকে বাদ দেওয়া হয়েছে।', 's');
+}
+
+function renderChamberReferralPartnerDatalist(preferredVal) {
+  const partnerInput = document.getElementById('chamber-referral-partner');
+  if (!partnerInput) return;
+  let dl = document.getElementById('chamber-referral-partner-options');
+  if (!dl) {
+    dl = document.createElement('datalist');
+    dl.id = 'chamber-referral-partner-options';
+    partnerInput.parentNode.appendChild(dl);
+    partnerInput.setAttribute('list', 'chamber-referral-partner-options');
+  }
+  const partners = getChamberReferralPartners(preferredVal || partnerInput.value);
+  dl.innerHTML = partners.map(pName => `<option value="${esc(pName)}"></option>`).join('');
+}
+
+function renderChamberCustomListManager() {
+  const host = document.getElementById('chamber-custom-lists-panel');
+  if (!host) return;
+  const cfg = loadChamberCustomConfig();
+  const renderSection = (title, kind, items, inputId, placeholder) => `
+    <div class="border border-slate-200 dark:border-slate-700 rounded-lg p-3">
+      <div class="text-xs font-semibold text-slate-700 dark:text-slate-200 mb-2">${esc(title)}</div>
+      <div class="flex gap-2 mb-2">
+        <input id="${inputId}" type="text" placeholder="${esc(placeholder)}"
+          class="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+        <button type="button" onclick="addChamberListItem('${kind}', '${inputId}')"
+          class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-brand text-white">যোগ</button>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        ${items.map(item => `
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+            ${esc(item)}
+            <button type="button" onclick="removeChamberListItem('${kind}', '${esc(item)}')" class="text-rose-500 hover:text-rose-700 font-bold" title="বাদ দিন">&times;</button>
+          </span>`).join('')}
+      </div>
+    </div>`;
+  host.innerHTML = `
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+      ${renderSection('চেম্বার সার্ভিস ক্যাটাগরি', 'chamber', cfg.chamberCategories, 'new-chamber-cat-input', 'যেমন: Dental, Eye')}
+      ${renderSection('হোম সার্ভিস লিস্ট', 'homecare', cfg.homecareCategories, 'new-homecare-cat-input', 'যেমন: Nebulization')}
+      ${renderSection('রেফারেল পার্টনার লিস্ট', 'partner', cfg.referralPartners, 'new-referral-partner-input', 'ডাক্তার/ক্লিনিক/ল্যাব নাম')}
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+      ${renderSection('দ্রুত নোট (চেম্বার)', 'note_chamber', cfg.chamberNoteChips, 'new-chamber-note-input', 'যেমন: BP Check, Follow-up 7d')}
+      ${renderSection('দ্রুত নোট (হোম কেয়ার)', 'note_homecare', cfg.homecareNoteChips, 'new-homecare-note-input', 'যেমন: Dressing Done, Catheter Ok')}
+    </div>`;
+}
 const CHAMBER_NOTE_CHIPS = {
   chamber: ['Ortho Follow-up', 'General Review', 'Procedure', 'Physio Referral'],
   home_service: ['Saline', 'Cannulation', 'Wound Dressing', 'Stitch/Stapler Removal', 'Catheter/NG Tube', 'Diabetic Foot Care'],
 };
 
 function getChamberOrgName(){const st=(typeof APP_STATE!=="undefined"&&APP_STATE)||{};const n=String(st.pharmacyName||"").trim();return n||"Talukdar Chikitsaloy";}
+
+function renderChamberCategoryOptions(domain, preferredVal) {
+  const sel = document.getElementById('chamber-category');
+  if (!sel) return;
+  const current = preferredVal || sel.value;
+  const list = getChamberCategoriesForDomain(domain, current);
+  const nextVal = list.includes(current) ? current : list[0];
+  sel.innerHTML = list.map(item => `<option value="${esc(item)}">${esc(item)}</option>`).join('');
+  sel.value = nextVal;
+  renderChamberReferralPartnerDatalist();
+}
 
 function chamberServiceDomain(visit) {
   return visit.serviceDomain || (visit.category === 'HomeCare' ? 'home_service' : 'chamber');
@@ -38,6 +195,10 @@ function renderChamberModule() {
   chamberSelectedDate = chamberSelectedDate || todayStr();
 
   container.innerHTML = `
+    <details class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3 mb-4">
+      <summary class="cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-200">সার্ভিস ক্যাটাগরি, হোম সার্ভিস ও রেফারেল লিস্ট কাস্টমাইজ (যোগ / বাদ)</summary>
+      <div id="chamber-custom-lists-panel"></div>
+    </details>
     <div id="chamber-error" class="hidden bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 text-sm rounded-lg px-3 py-2 mb-3"></div>
     <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mb-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -100,10 +261,6 @@ function renderChamberModule() {
             <label class="block text-xs font-semibold text-slate-500 mb-1">ক্যাটাগরি</label>
             <select id="chamber-category"
               class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
-              <option value="Ortho">Ortho</option>
-              <option value="General">General</option>
-              <option value="Procedure">Procedure</option>
-              <option value="HomeCare">HomeCare</option>
             </select>
           </div>
             <div><label class="block text-xs font-semibold text-slate-500 mb-1">স্ট্যাটাস</label><select id="chamber-status" onchange="this.dataset.manualTouch='1'" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"><option value="Completed">সম্পন্ন (Completed)</option><option value="Scheduled">শিডিউলড (Scheduled)</option><option value="Cancelled">বাতিল (Cancelled)</option></select></div>
@@ -115,6 +272,39 @@ function renderChamberModule() {
             <div id="chamber-note-chips" class="flex flex-wrap gap-1.5 mb-2"></div>
             <textarea id="chamber-note" rows="2" maxlength="1000" placeholder="সংক্ষিপ্ত নোট (ঐচ্ছিক)"
               class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"></textarea>
+          </div>
+          <div class="sm:col-span-2 border border-slate-200 dark:border-slate-700 rounded-lg p-3 bg-slate-50/70 dark:bg-slate-900/30 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="text-xs font-semibold text-indigo-700 dark:text-indigo-300"><i class="fa-solid fa-share-from-square mr-1"></i>রেফারেল তথ্য (ইনবাউন্ড / আউটগোয়িং)</label>
+              <select id="chamber-referral-direction" onchange="onChamberReferralDirectionChange(this.value)"
+                class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
+                <option value="none">রেফারেল নেই</option>
+                <option value="inbound">ইনবাউন্ড (আমার কাছে রেফার এসেছে)</option>
+                <option value="outbound">আউটগোয়িং (আমি রেফার করেছি / পাঠিয়েছি)</option>
+              </select>
+            </div>
+            <div id="chamber-referral-fields" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">রেফারেলের ধরন</label>
+                <select id="chamber-referral-type"
+                  class="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
+                  <option value="doctor">ডাক্তার / কনসালট্যান্ট</option>
+                  <option value="hospital">হাসপাতাল / ক্লিনিক</option>
+                  <option value="diagnostic">ডায়াগনোস্টিক / স্যাম্পল</option>
+                  <option value="external_partner">এক্সটারনাল সার্ভিস পার্টনার</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">ডাক্তার / প্রতিষ্ঠান / পার্টনার</label>
+                <input id="chamber-referral-partner" type="text" maxlength="160" placeholder="নাম, বিভাগ বা ফোন"
+                  class="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">রেফারেল কারণ / স্যাম্পল নোট</label>
+                <input id="chamber-referral-note" type="text" maxlength="250" placeholder="যেমন: Ortho কনসাল্ট / Blood sample / Home care"
+                  class="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+              </div>
+            </div>
           </div>
           <div class="sm:col-span-2">
             <label class="block text-xs font-semibold text-slate-500 mb-1">ওষুধ রেফারেন্স (শুধু দেখুন / নোটে যোগ করুন)</label>
@@ -192,6 +382,8 @@ function renderChamberModule() {
   loadChamberPermissions();
   renderChamberVisitLists();
   renderChamberPatientManagement();
+  renderChamberCustomListManager();
+  renderChamberReferralPartnerDatalist();
 }
 
 function normalizeChamberPhone(value) {
@@ -258,20 +450,40 @@ function renderChamberNoteChips() {
   const domain = document.getElementById('chamber-service-domain')?.value || 'chamber';
   const container = document.getElementById('chamber-note-chips');
   if (!container) return;
-  container.innerHTML = CHAMBER_NOTE_CHIPS[domain]
-    .map(chip => `<button type="button" onclick="appendChamberNote('${esc(chip)}')" class="px-2 py-1 text-[11px] rounded-full border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:border-brand hover:text-brand">${esc(chip)}</button>`)
+  const cfg = loadChamberCustomConfig();
+  const chips = domain === 'home_service' ? cfg.homecareNoteChips : cfg.chamberNoteChips;
+  const chipKind = domain === 'home_service' ? 'note_homecare' : 'note_chamber';
+  container.innerHTML = chips
+    .map(chip => `<span class="inline-flex items-center rounded-full border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 overflow-hidden">
+      <button type="button" onclick="appendChamberNote('${esc(chip)}')" class="px-2 py-1 text-[11px] text-slate-600 dark:text-slate-300 hover:text-brand">${esc(chip)}</button>
+      <button type="button" onclick="removeChamberListItem('${chipKind}', '${esc(chip)}')" class="pr-1.5 pl-0.5 py-1 text-[11px] text-slate-400 hover:text-rose-600" title="দ্রুত নোট বাদ দিন">&times;</button>
+    </span>`)
     .join('');
 }
 
 function chamberVisitStatus(v){const x=String((v&&v.status)||"").trim();return ["Scheduled","Completed","Cancelled"].includes(x)?x:"Completed";}
 function chamberStatusLabel(st){const x=chamberVisitStatus({status:st});return x==="Scheduled"?"শিডিউলড":x==="Cancelled"?"বাতিল":"সম্পন্ন";}
-function onChamberServiceDomainChange(domain){
-  const c=document.getElementById("chamber-category");
-  if(c&&domain==="home_service")c.value="HomeCare";
-  else if(c&&c.value==="HomeCare")c.value="General";
+function onChamberServiceDomainChange(domain, preferredCategory){
+  const normalizedDomain = domain === 'home_service' ? 'home_service' : 'chamber';
+  renderChamberCategoryOptions(normalizedDomain, preferredCategory);
   const e=document.getElementById("chamber-status");
-  if(e&&!chamberEditingVisitId&&!e.dataset.manualTouch)e.value=domain==="home_service"?"Scheduled":"Completed";
+  if(e&&!chamberEditingVisitId&&!e.dataset.manualTouch)e.value=normalizedDomain==="home_service"?"Scheduled":"Completed";
   renderChamberNoteChips();
+}
+
+function onChamberReferralDirectionChange(direction){
+  const dir = ['inbound', 'outbound'].includes(direction) ? direction : 'none';
+  const wrap = document.getElementById('chamber-referral-fields');
+  if(!wrap) return;
+  if(dir === 'none'){
+    wrap.classList.add('hidden');
+    const partner = document.getElementById('chamber-referral-partner');
+    const note = document.getElementById('chamber-referral-note');
+    if(partner) partner.value = '';
+    if(note) note.value = '';
+  } else {
+    wrap.classList.remove('hidden');
+  }
 }
 
 let chamberPrescriptionBuilderMode = 'master';
@@ -740,6 +952,7 @@ function renderChamberPatientProfile(patient) {
           <div class="text-xs font-semibold text-slate-700 dark:text-slate-200">${esc(visit.date || '')} · ${esc(domainLabel(visit))} · ${esc(visit.category || '')}${feeBlock}</div>
           ${visit.followUpDate ? `<span class="text-[10px] text-emerald-600">ফলো-আপ: ${esc(visit.followUpDate)}</span>` : ''}
         </div>
+        ${renderChamberReferralBadge(visit)}
         ${visit.note ? `<div class="text-xs text-slate-500 mt-1">${esc(visit.note)}</div>` : ''}
         ${prescription.length ? `
           <div class="mt-2 rounded-lg bg-slate-50 dark:bg-slate-900/30 px-3 py-2">
@@ -834,23 +1047,36 @@ function renderChamberPatientManagement() {
   renderChamberPatientProfile(patient);
 }
 
-function setChamberVisitFilter(listType, domain) {
-  if (listType === 'followup') chamberFollowupFilter = domain;
-  else chamberRecentFilter = domain;
+const VALID_CHAMBER_VISIT_FILTERS = ['all', 'chamber', 'home_service', 'inbound', 'outbound'];
+
+function matchesChamberVisitFilter(visit, filterKey) {
+  const active = VALID_CHAMBER_VISIT_FILTERS.includes(filterKey) ? filterKey : 'all';
+  if (active === 'all') return true;
+  if (active === 'chamber' || active === 'home_service') return chamberServiceDomain(visit) === active;
+  if (active === 'inbound' || active === 'outbound') return visit && visit.referralDirection === active;
+  return true;
+}
+
+function setChamberVisitFilter(listType, filterKey) {
+  const nextFilter = VALID_CHAMBER_VISIT_FILTERS.includes(filterKey) ? filterKey : 'all';
+  if (listType === 'followup') chamberFollowupFilter = nextFilter;
+  else chamberRecentFilter = nextFilter;
   renderChamberVisitData();
 }
 
-function renderChamberFilterPills(containerId, listType, activeDomain) {
+function renderChamberFilterPills(containerId, listType, activeFilter) {
   const container = document.getElementById(containerId);
   if (!container) return;
   const options = [
     { id: 'all', label: 'সব' },
     { id: 'chamber', label: 'চেম্বার' },
     { id: 'home_service', label: 'হোম সার্ভিস' },
+    { id: 'inbound', label: 'ইনবাউন্ড রেফারেল' },
+    { id: 'outbound', label: 'আউটগোয়িং রেফারেল' },
   ];
   container.innerHTML = options.map(option => `
     <button type="button" onclick="setChamberVisitFilter('${listType}', '${option.id}')"
-      class="px-2 py-1 text-[10px] rounded-full border ${activeDomain === option.id ? 'bg-brand/10 border-brand text-brand' : 'border-slate-200 dark:border-slate-600 text-slate-500'}">${option.label}</button>`).join('');
+      class="px-2 py-1 text-[10px] rounded-full border ${activeFilter === option.id ? 'bg-brand/10 border-brand text-brand' : 'border-slate-200 dark:border-slate-600 text-slate-500'}">${option.label}</button>`).join('');
 }
 
 async function loadChamberPermissions() {
@@ -909,16 +1135,29 @@ function editChamberVisit(visitId) {
   document.getElementById('chamber-phone').value = visit.phone || '';
   document.getElementById('chamber-name').value = visit.name || '';
   document.getElementById('chamber-age').value = visit.age || 0;
-  document.getElementById('chamber-service-domain').value = chamberServiceDomain(visit);
-  document.getElementById('chamber-category').value = CHAMBER_CATEGORIES.includes(visit.category) ? visit.category : 'General';
-  {const e=document.getElementById("chamber-status");if(e){e.value=chamberVisitStatus(visit);delete e.dataset.manualTouch;}}
-  const _ad=document.getElementById("chamber-address");if(_ad)_ad.value=visit.address||"";
-  const _vt=document.getElementById("chamber-vitals");if(_vt)_vt.value=visit.vitals||"";
-  const _dg=document.getElementById("chamber-diagnosis");if(_dg)_dg.value=visit.diagnosis||"";
-  const _st=document.getElementById("chamber-status");if(_st){_st.value=chamberVisitStatus(visit);delete _st.dataset.manualTouch;}
-  document.getElementById('chamber-note').value = visit.note || '';
-  document.getElementById('chamber-followup').value = visit.followUpDate || '';
-  document.getElementById('chamber-fee').value = visit.fee || 0;
+    const editDomain = chamberServiceDomain(visit);
+    document.getElementById('chamber-service-domain').value = editDomain;
+    renderChamberCategoryOptions(editDomain, visit.category || '');
+    {const e=document.getElementById("chamber-status");if(e){e.value=chamberVisitStatus(visit);delete e.dataset.manualTouch;}}
+    const _ad=document.getElementById("chamber-address");if(_ad)_ad.value=visit.address||"";
+    const _vt=document.getElementById("chamber-vitals");if(_vt)_vt.value=visit.vitals||"";
+    const _dg=document.getElementById("chamber-diagnosis");if(_dg)_dg.value=visit.diagnosis||"";
+    const _st=document.getElementById("chamber-status");if(_st){_st.value=chamberVisitStatus(visit);delete _st.dataset.manualTouch;}
+    document.getElementById('chamber-note').value = visit.note || '';
+    const refDir = ['inbound', 'outbound'].includes(visit.referralDirection) ? visit.referralDirection : 'none';
+    const refDirEl = document.getElementById('chamber-referral-direction');
+    if (refDirEl) refDirEl.value = refDir;
+    onChamberReferralDirectionChange(refDir);
+    if (refDir !== 'none') {
+      const refTypeEl = document.getElementById('chamber-referral-type');
+      const refPartnerEl = document.getElementById('chamber-referral-partner');
+      const refNoteEl = document.getElementById('chamber-referral-note');
+      if (refTypeEl && visit.referralType) refTypeEl.value = visit.referralType;
+      if (refPartnerEl) refPartnerEl.value = visit.referralPartner || '';
+      if (refNoteEl) refNoteEl.value = visit.referralNote || '';
+    }
+    document.getElementById('chamber-followup').value = visit.followUpDate || '';
+    document.getElementById('chamber-fee').value = visit.fee || 0;
   chamberPrescriptionDraft = (Array.isArray(visit.prescriptionItems) ? visit.prescriptionItems : []).map(item => ({ ...item }));
   renderChamberPrescriptionList();
 
@@ -961,13 +1200,16 @@ function cancelChamberEdit() {
   document.getElementById('chamber-phone').value = '';
   document.getElementById('chamber-name').value = '';
   document.getElementById('chamber-age').value = '';
-  document.getElementById('chamber-service-domain').value = 'chamber';
-  document.getElementById('chamber-category').value = 'Ortho';
-  {const e=document.getElementById("chamber-status");if(e){e.value="Completed";delete e.dataset.manualTouch;}}
-  ["chamber-address","chamber-vitals","chamber-diagnosis"].forEach(id=>{const el=document.getElementById(id);if(el)el.value="";});
-  const _st=document.getElementById("chamber-status");if(_st){_st.value="Completed";delete _st.dataset.manualTouch;}
-  document.getElementById('chamber-note').value = '';
-  document.getElementById('chamber-followup').value = '';
+    document.getElementById('chamber-service-domain').value = 'chamber';
+    renderChamberCategoryOptions('chamber', 'Ortho');
+    {const e=document.getElementById("chamber-status");if(e){e.value="Completed";delete e.dataset.manualTouch;}}
+    ["chamber-address","chamber-vitals","chamber-diagnosis"].forEach(id=>{const el=document.getElementById(id);if(el)el.value="";});
+    const _st=document.getElementById("chamber-status");if(_st){_st.value="Completed";delete _st.dataset.manualTouch;}
+    document.getElementById('chamber-note').value = '';
+    const refDirEl = document.getElementById('chamber-referral-direction');
+    if (refDirEl) refDirEl.value = 'none';
+    onChamberReferralDirectionChange('none');
+    document.getElementById('chamber-followup').value = '';
   chamberPrescriptionDraft = [];
   renderChamberPrescriptionList();
   document.getElementById('chamber-fee').value = '';
@@ -1084,6 +1326,9 @@ async function saveChamberVisit(sendToPos) {
 
     document.getElementById('chamber-note').value = '';
     document.getElementById('chamber-followup').value = '';
+      const savedRefDirEl = document.getElementById('chamber-referral-direction');
+      if (savedRefDirEl) savedRefDirEl.value = 'none';
+      onChamberReferralDirectionChange('none');
     toast('ভিজিট সেভ হয়েছে।', 's');
     await renderChamberVisitLists();
 
@@ -1165,10 +1410,10 @@ function renderChamberVisitData() {
   homeSummary.innerHTML = `হোম সার্ভিস: <strong>${homeVisits.length}</strong> · মোট চার্জ: <strong>৳${fmt(totalFee(homeVisits))}</strong> · আজকের কেয়ার ফলো-আপ: <strong>${homeFollowups.length}</strong>`;
 
   const followups = chamberVisitData.followups
-    .filter(visit => chamberFollowupFilter === 'all' || visitDomain(visit) === chamberFollowupFilter)
+    .filter(visit => matchesChamberVisitFilter(visit, chamberFollowupFilter))
     .sort((a, b) => chamberVisitTime(a) - chamberVisitTime(b));
   const recent = chamberVisitData.recent
-    .filter(visit => chamberRecentFilter === 'all' || visitDomain(visit) === chamberRecentFilter);
+    .filter(visit => matchesChamberVisitFilter(visit, chamberRecentFilter));
 
   renderChamberFilterPills('chamber-followup-filters', 'followup', chamberFollowupFilter);
   renderChamberFilterPills('chamber-recent-filters', 'recent', chamberRecentFilter);
@@ -1190,6 +1435,30 @@ async function quickCompleteChamberVisit(visitId){
   }catch(err){toast("আপডেট করতে সমস্যা: "+humanizeError(err),"e");}
 }
 
+function renderChamberReferralBadge(visit) {
+  const dir = visit && ['inbound', 'outbound'].includes(visit.referralDirection) ? visit.referralDirection : 'none';
+  if (dir === 'none') return '';
+  const isInbound = dir === 'inbound';
+  const badgeLabel = isInbound ? 'ইনবাউন্ড রেফারেল' : 'আউটগোয়িং রেফারেল';
+  const badgeCls = isInbound
+    ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200'
+    : 'bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-200';
+  const typeMap = {
+    doctor: 'ডাক্তার',
+    hospital: 'হাসপাতাল/ক্লিনিক',
+    diagnostic: 'ডায়াগনস্টিক/ল্যাব',
+    pharmacy: 'ফার্মেসি',
+    physiotherapy: 'ফিজিওথেরাপি',
+    homecare: 'হোম কেয়ার',
+    other: 'অন্যান্য',
+  };
+  const typeLabel = visit.referralType ? (typeMap[visit.referralType] || visit.referralType) : '';
+  const partnerText = visit.referralPartner ? esc(visit.referralPartner) : '';
+  const noteText = visit.referralNote ? esc(visit.referralNote) : '';
+  const metaParts = [typeLabel ? esc(typeLabel) : '', partnerText].filter(Boolean).join(' · ');
+  return `<div class="text-[11px] mt-0.5 flex items-center flex-wrap gap-1.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}"><i class="fa-solid ${isInbound ? 'fa-arrow-right-to-bracket' : 'fa-arrow-right-from-bracket'} mr-1"></i>${badgeLabel}</span>${metaParts ? `<span class="text-slate-600 dark:text-slate-300 font-medium">${metaParts}</span>` : ''}${noteText ? `<span class="text-slate-500 dark:text-slate-400">(${noteText})</span>` : ''}</div>`;
+}
+
 function renderChamberVisitRow(visit, isFollowup) {
   const dateLabel = isFollowup ? visit.followUpDate : visit.date;
   const domainLabel = chamberServiceDomain(visit) === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার';
@@ -1201,7 +1470,7 @@ function renderChamberVisitRow(visit, isFollowup) {
   const visitId = esc(visit.id || '');
   const actions = visit.id ? `<div class="flex justify-end gap-3 mt-1 flex-wrap">${canEdit && st === 'Scheduled' ? `<button type="button" onclick="quickCompleteChamberVisit('${visitId}')" class="text-emerald-600 text-[11px] font-semibold"><i class="fa-solid fa-check mr-1"></i>সম্পন্ন করুন</button>` : ''}${prescriptionCount ? `<button type="button" onclick="printChamberPrescription('${visitId}')" class="text-slate-500 text-[11px] font-semibold"><i class="fa-solid fa-print mr-1"></i>প্রেসক্রিপশন</button>${canManagePrescriptions() ? `<button type="button" onclick="sendChamberPrescriptionsToPOS('${visitId}')" class="text-emerald-600 text-[11px] font-semibold"><i class="fa-solid fa-capsules mr-1"></i>স্টক ওষুধ POS</button>` : ''}` : ''}${canEdit ? `<button type="button" onclick="editChamberVisit('${visitId}')" class="text-brand text-[11px] font-semibold"><i class="fa-solid fa-pen mr-1"></i>এডিট</button>` : ''}${canDelete ? `<button type="button" onclick="deleteChamberVisit('${visitId}')" class="text-red-500 text-[11px] font-semibold"><i class="fa-solid fa-trash mr-1"></i>মুছুন</button>` : ''}</div>` : '';
   const vd = [visit.vitals ? `ভাইটালস: ${esc(visit.vitals)}` : '', visit.diagnosis ? `ডায়াগনসিস: ${esc(visit.diagnosis)}` : ''].filter(Boolean).join(' · ');
-  return `<div class="border-b border-slate-100 dark:border-slate-700/60 pb-2 last:border-0"><div class="flex justify-between items-center gap-2"><span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(visit.name || '')}</span><div class="flex items-center gap-1.5 shrink-0"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stCls}">${esc(chamberStatusLabel(st))}</span><span class="text-[11px] text-slate-400 whitespace-nowrap">${esc(dateLabel)}</span></div></div><div class="text-[11px] text-slate-500 dark:text-slate-400">${esc(domainLabel)} · ${esc(visit.phone || '')} · ${esc(visit.category || '')}${visit.fee ? ` · ৳${fmt(visit.fee)}` : ''}</div>${visit.address ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5"><i class="fa-solid fa-location-dot mr-1 text-slate-400"></i>${esc(visit.address)}</div>` : ''}${vd ? `<div class="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">${vd}</div>` : ''}${visit.note ? `<div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(visit.note)}</div>` : ''}${actions}</div>`;
+  return `<div class="border-b border-slate-100 dark:border-slate-700/60 pb-2 last:border-0"><div class="flex justify-between items-center gap-2"><span class="font-semibold text-slate-700 dark:text-slate-200 truncate">${esc(visit.name || '')}</span><div class="flex items-center gap-1.5 shrink-0"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stCls}">${esc(chamberStatusLabel(st))}</span><span class="text-[11px] text-slate-400 whitespace-nowrap">${esc(dateLabel)}</span></div></div><div class="text-[11px] text-slate-500 dark:text-slate-400">${esc(domainLabel)} · ${esc(visit.phone || '')} · ${esc(visit.category || '')}${visit.fee ? ` · ৳${fmt(visit.fee)}` : ''}</div>${visit.address ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5"><i class="fa-solid fa-location-dot mr-1 text-slate-400"></i>${esc(visit.address)}</div>` : ''}${vd ? `<div class="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">${vd}</div>` : ''}${renderChamberReferralBadge(visit)}${visit.note ? `<div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${esc(visit.note)}</div>` : ''}${actions}</div>`;
 }
 
 function showChamberError(message) {
