@@ -279,6 +279,11 @@ function capHintHTML(type, btnId, rerenderFnName, label) {
 // পরের রেন্ডারে আর কিছু দেখাবে না — rerenderFnName দিয়ে ডাইনামিকভাবে
 // সঠিক মডিউলের রি-রেন্ডার ফাংশন কল হয় (POS/Purchase/Returns যেটাই হোক)।
 async function handleLoadOlderHistoryClick(btnId, rerenderFnName) {
+  if (APP_STATE.olderHistoryLoaded || APP_STATE._loadingOlderHistory) {
+    if (typeof window[rerenderFnName] === 'function') window[rerenderFnName]();
+    return;
+  }
+  APP_STATE._loadingOlderHistory = true;
   const btn = document.getElementById(btnId);
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> লোড হচ্ছে...'; }
   try {
@@ -295,5 +300,7 @@ async function handleLoadOlderHistoryClick(btnId, rerenderFnName) {
   } catch (err) {
     showFatalError('পুরনো হিস্টোরি লোডে সমস্যা:\n' + err.message);
     if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-clock-rotate-left mr-1"></i>পুরনো হিস্টোরি লোড করুন'; }
+  } finally {
+    APP_STATE._loadingOlderHistory = false;
   }
 }
