@@ -1537,7 +1537,7 @@ async function loadFiscalPeriodData() {
   statusEl.textContent = '';
 
   try {
-    const res = await apiGetHistoryByPeriod(range.fromDate, range.toDate);
+    APP_STATE._loadedPeriodKeys=APP_STATE._loadedPeriodKeys||new Set(); const _fk=`${range.fromDate}__${range.toDate}`; if(APP_STATE._loadedPeriodKeys.has(_fk)){statusEl.textContent=`ক্যাশ থেকে লোড: ${range.fromDate} — ${range.toDate}`;renderAnaBody();return;} const res = await apiGetHistoryByPeriod(range.fromDate, range.toDate);
     if (!res.success) {
       toast('মেয়াদের ডেটা লোড ব্যর্থ: ' + res.message, 'w');
       statusEl.textContent = 'লোড ব্যর্থ হয়েছে।';
@@ -1590,7 +1590,7 @@ async function ensurePeriodDataLoaded(fromDate, toDate) {
   if (!outsideBootWindow && !capMayHideData) return false; // নিশ্চিতভাবে সম্পূর্ণ ডেটা ইতিমধ্যে আছে
 
   try {
-    const res = await apiGetHistoryByPeriod(fromDate, toDate);
+    APP_STATE._loadedPeriodKeys=APP_STATE._loadedPeriodKeys||new Set(); const _pk=`${fromDate}__${toDate}`; if(APP_STATE._loadedPeriodKeys.has(_pk))return false; const res = await apiGetHistoryByPeriod(fromDate, toDate);
     if (!res.success) {
       toast('এই মেয়াদের সম্পূর্ণ ডেটা ব্যাকগ্রাউন্ডে লোড করতে সমস্যা হয়েছে: ' + res.message, 'w');
       return false;
