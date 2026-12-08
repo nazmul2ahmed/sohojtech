@@ -291,7 +291,7 @@ function renderSmartSuggestionsCard(suggestions) {
     green: 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400',
   };
   return `
-    <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 mb-5">
+    <div class="h-full">
       <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
         <i class="fa-solid fa-lightbulb text-brand"></i> আজকের পরামর্শ
       </h5>
@@ -471,6 +471,51 @@ function renderInMemoryDashboardBreakdowns(summary) {
     </div>`;
 }
 
+function setDashboardSectionView(view) {
+  const allowed = ['all', 'accounting', 'stock'];
+  if (!allowed.includes(view)) return;
+  APP_STATE.dashboardSectionView = view;
+  renderDashboardModule();
+}
+
+function renderDashboardSectionSwitcher() {
+  const view = APP_STATE.dashboardSectionView || 'all';
+  const options = [
+    { value: 'all', label: 'সব' },
+    { value: 'accounting', label: 'হিসাব ও লাভ-ক্ষতি' },
+    { value: 'stock', label: 'স্টক ও বকেয়া' },
+  ];
+  return `
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap gap-2" role="group" aria-label="Dashboard section view">
+        ${options.map(option => `
+          <button type="button" onclick="setDashboardSectionView('${option.value}')"
+            class="px-3 py-1.5 text-xs rounded-full border ${view === option.value ? 'bg-brand border-brand text-white' : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300'}">${option.label}</button>`).join('')}
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" onclick="document.getElementById('dashboard-accounting')?.scrollIntoView({behavior:'smooth',block:'start'})" class="text-xs text-brand hover:underline">হিসাব</button>
+        <button type="button" onclick="document.getElementById('dashboard-stock')?.scrollIntoView({behavior:'smooth',block:'start'})" class="text-xs text-brand hover:underline">স্টক</button>
+        <button type="button" onclick="document.getElementById('dashboard-priority')?.scrollIntoView({behavior:'smooth',block:'start'})" class="text-xs text-brand hover:underline">পরামর্শ</button>
+      </div>
+    </div>`;
+}
+
+function renderPriorityInsightsPanel(suggestions) {
+  return `
+    <section id="dashboard-priority" class="mb-5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4">
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200"><i class="fa-solid fa-bolt text-amber-500 mr-1"></i> Priority & Insights</h5>
+        <span class="text-[10px] text-slate-400">আজকের কার্যক্রম</span>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div class="border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-700 pb-3 lg:pb-0 lg:pr-3">
+          ${renderSmartSuggestionsCard(suggestions)}
+        </div>
+        <div class="pt-1 lg:pl-1">${renderAiInsightCardShell()}</div>
+      </div>
+    </section>`;
+}
+
 function renderDashboardModule() {
   const container = document.getElementById('dashboard-content');
   if (!container) return;
@@ -479,6 +524,9 @@ function renderDashboardModule() {
   const cashColor = m.netCashFlow >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400';
   const suggestions = computeSmartSuggestions(APP_STATE);
   const inMemorySummary = computeInMemoryDashboardSummary(APP_STATE, todayStr(), todayStr());
+  const dashboardView = APP_STATE.dashboardSectionView || 'all';
+  const showAccounting = dashboardView === 'all' || dashboardView === 'accounting';
+  const showStock = dashboardView === 'all' || dashboardView === 'stock';
 
   container.innerHTML = `
   ${renderBackupReminderBanner()}
@@ -496,11 +544,13 @@ function renderDashboardModule() {
       ${kpiCard('হোম কেয়ার ফি', '৳' + fmtK(m.homeCareRevenue), 'হোম-সার্ভিস ফি', 'fa-house-medical', 'orange')}
     </div>
 
-    ${renderInMemoryDashboardBreakdowns(inMemorySummary)}
-    ${renderSmartSuggestionsCard(suggestions)}
-    ${renderAiInsightCardShell()}
+    ${renderPriorityInsightsPanel(suggestions)}
+    ${renderDashboardSectionSwitcher()}
 
-    <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 mb-5">
+    ${showAccounting ? `
+    <section id="dashboard-accounting" class="mb-5">
+    ${renderInMemoryDashboardBreakdowns(inMemorySummary)}
+    <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mb-5">
       <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-2">
         <i class="fa-solid fa-chart-pie text-brand"></i> রিপোর্ট
       </h5>
@@ -517,7 +567,11 @@ function renderDashboardModule() {
         </button>
       </div>
     </div>
+    </section>
+    ` : ''}
 
+    ${showStock ? `
+    <section id="dashboard-stock" class="mb-5">
     <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 mb-5">
       <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-2">
         <i class="fa-solid fa-scale-unbalanced text-brand"></i> ব্যালান্স শিট (স্ন্যাপশট)
@@ -532,7 +586,11 @@ function renderDashboardModule() {
           </div>`).join('')}
       </div>
     </div>
+    </section>
+    ` : ''}
 
+    ${showAccounting ? `
+    <section id="dashboard-accounting-details" class="mb-5">
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-2"><i class="fa-solid fa-scale-balanced text-brand"></i> মুনাফা-ক্ষতি (P&L)</h5>
@@ -582,7 +640,11 @@ function renderDashboardModule() {
         <div class="flex justify-between text-sm py-1"><span class="text-slate-500">মোট সরবরাহকারী বাকি</span><span class="font-mono font-bold text-amber-600">৳${fmt(m.totalSupPayable)}</span></div>
       </div>
     </div>
+    </section>
+    ` : ''}
 
+    ${showStock ? `
+    <section id="dashboard-stock" class="mb-5">
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-4 flex items-center gap-2"><i class="fa-solid fa-boxes-stacked text-brand"></i> স্টক অবস্থা</h5>
@@ -636,6 +698,8 @@ function renderDashboardModule() {
           </div>`).join('') : emptyRow('কোনো বকেয়া নেই')}
       </div>
     </div>
+    </section>
+    ` : ''}
   `;
 
   refreshBalanceSheetCard(); // ✅ ধাপ ৩২.৫ — progressive load, DOM বসে যাওয়ার পর কল
@@ -810,7 +874,7 @@ async function saveAiInsightCache(text) {
 
 function renderAiInsightCardShell() {
   return `
-    <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 mb-5" id="ai-insight-card">
+    <div class="h-full" id="ai-insight-card">
       <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
         <i class="fa-solid fa-wand-magic-sparkles text-brand"></i> AI ইনসাইট
       </h5>

@@ -46,49 +46,34 @@ function renderAnalyticsModule() {
   const fyOptions = getFiscalYearOptions();
 
   c.innerHTML = `
-  <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mb-4 flex flex-wrap items-center gap-3">
-    <div class="flex items-center gap-2"><label class="text-xs font-semibold text-slate-500">থেকে</label>
-      <input type="date" id="ana-from" value="${APP_STATE.anaFrom}" onchange="onAnaDateChange()" class="px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>
-    <div class="flex items-center gap-2"><label class="text-xs font-semibold text-slate-500">পর্যন্ত</label>
-      <input type="date" id="ana-to" value="${APP_STATE.anaTo}" onchange="onAnaDateChange()" class="px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>
-    <button onclick="setAnaRange(6)" class="px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg text-slate-600 dark:text-slate-300">৭ দিন</button>
-    <button onclick="setAnaRange(29)" class="px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg text-slate-600 dark:text-slate-300">৩০ দিন</button>
-    <button onclick="setAnaRange(89)" class="px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg text-slate-600 dark:text-slate-300">৯০ দিন</button>
-    <div class="ml-auto">
-      ${APP_STATE.olderHistoryLoaded
-        ? `<span class="text-xs text-emerald-600 font-semibold"><i class="fa-solid fa-circle-check mr-1"></i>সম্পূর্ণ হিস্টোরি লোড হয়েছে</span>`
-        : `<button id="load-older-history-btn" onclick="loadOlderHistory()" class="px-3 py-1.5 text-xs border border-brand text-brand rounded-lg font-semibold">
-             <i class="fa-solid fa-clock-rotate-left mr-1"></i> ১২ মাসের আগের হিস্টোরি লোড করুন
-           </button>`}
-    </div>
-  </div>
-
-  <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mb-4 flex flex-wrap items-center gap-3">
-    <div class="flex items-center gap-2">
-      <label class="text-xs font-semibold text-slate-500 whitespace-nowrap"><i class="fa-solid fa-calendar-days mr-1"></i>অর্থবছর</label>
-      <select id="fy-select" class="px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
+  <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3 mb-4">
+    <div class="flex flex-wrap items-end gap-2">
+      <div class="flex items-center gap-2"><label class="text-xs font-semibold text-slate-500">থেকে</label>
+        <input type="date" id="ana-from" value="${APP_STATE.anaFrom}" onchange="onAnaDateChange()" class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>
+      <div class="flex items-center gap-2"><label class="text-xs font-semibold text-slate-500">পর্যন্ত</label>
+        <input type="date" id="ana-to" value="${APP_STATE.anaTo}" onchange="onAnaDateChange()" class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>
+      <div class="flex gap-1" role="group" aria-label="Quick date range">
+        <button onclick="setAnaRange(6)" class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300">7d</button>
+        <button onclick="setAnaRange(29)" class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300">30d</button>
+        <button onclick="setAnaRange(89)" class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300">90d</button>
+      </div>
+      <select id="fy-select" aria-label="অর্থবছর" class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
         ${fyOptions.map(fy => `<option value="${fy.value}">${esc(fy.label)}</option>`).join('')}
       </select>
-    </div>
-    <div class="flex items-center gap-2">
-      <label class="text-xs font-semibold text-slate-500 whitespace-nowrap">মাস (ঐচ্ছিক)</label>
-      <select id="fy-month-select" class="px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
+      <select id="fy-month-select" aria-label="মাস" class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white">
         <option value="">— পুরো বছর —</option>
         ${FISCAL_MONTHS.map(m => `<option value="${m.value}">${esc(m.label)}</option>`).join('')}
       </select>
+      <button id="fy-load-btn" onclick="loadFiscalPeriodData()" class="px-2.5 py-1.5 text-xs bg-brand hover:bg-blue-700 text-white rounded-lg font-semibold"><i class="fa-solid fa-download mr-1"></i>লোড</button>
+      ${APP_STATE.olderHistoryLoaded
+        ? `<span class="text-xs text-emerald-600 font-semibold"><i class="fa-solid fa-circle-check mr-1"></i>হিস্টোরি সম্পূর্ণ</span>`
+        : `<button id="load-older-history-btn" onclick="loadOlderHistory()" class="px-2.5 py-1.5 text-xs border border-brand text-brand rounded-lg font-semibold"><i class="fa-solid fa-clock-rotate-left mr-1"></i>পুরনো হিস্টোরি</button>`}
+      <div class="ml-auto flex items-center gap-2">
+        <button type="button" onclick="printAnalyticsReports()" class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200"><i class="fa-solid fa-print mr-1"></i>প্রিন্ট</button>
+        <button type="button" onclick="downloadAnalyticsReportsCsv()" class="px-2.5 py-1.5 text-xs border border-emerald-500 text-emerald-600 rounded-lg font-semibold"><i class="fa-solid fa-file-csv mr-1"></i>CSV</button>
+      </div>
     </div>
-    <button id="fy-load-btn" onclick="loadFiscalPeriodData()" class="px-3 py-1.5 text-xs bg-brand hover:bg-blue-700 text-white rounded-lg font-semibold">
-      <i class="fa-solid fa-download mr-1"></i> এই মেয়াদের ডেটা লোড করুন
-    </button>
-    <span id="fy-load-status" class="text-xs text-slate-400"></span>
-    <div class="ml-auto flex items-center gap-2">
-      <button type="button" onclick="printAnalyticsReports()" class="px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200">
-        <i class="fa-solid fa-print mr-1"></i>প্রিন্ট
-      </button>
-      <button type="button" onclick="downloadAnalyticsReportsCsv()" class="px-3 py-1.5 text-xs border border-emerald-500 text-emerald-600 rounded-lg font-semibold">
-        <i class="fa-solid fa-file-csv mr-1"></i>CSV ডাউনলোড
-      </button>
-    </div>
+    <span id="fy-load-status" class="block text-[10px] text-slate-400 mt-1"></span>
   </div>
 
   ${anyCapReached && !APP_STATE.olderHistoryLoaded ? `
@@ -98,6 +83,30 @@ function renderAnalyticsModule() {
   <div id="ana-body"></div>
 `;
   renderAnaBody();
+}
+
+function setAnalyticsReportTab(tab) {
+  const allowed = ['all', 'sales', 'pnl', 'due', 'stock'];
+  if (!allowed.includes(tab)) return;
+  APP_STATE.analyticsReportTab = tab;
+  renderAnaBody();
+}
+
+function renderAnalyticsReportTabs() {
+  const tab = APP_STATE.analyticsReportTab || 'all';
+  const options = [
+    { value: 'all', label: 'সব' },
+    { value: 'sales', label: 'বিক্রয় সারসংক্ষেপ' },
+    { value: 'pnl', label: 'লাভ-ক্ষতি (P&L)' },
+    { value: 'due', label: 'বকেয়া ও সাপ্লায়ার' },
+    { value: 'stock', label: 'স্টক হেলথ' },
+  ];
+  return `
+    <div class="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Analytics report category">
+      ${options.map(option => `
+        <button type="button" role="tab" aria-selected="${tab === option.value}" onclick="setAnalyticsReportTab('${option.value}')"
+          class="px-3 py-1.5 text-xs rounded-full border ${tab === option.value ? 'bg-brand border-brand text-white' : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300'}">${option.label}</button>`).join('')}
+    </div>`;
 }
 
 function setAnaRange(daysBack) {
@@ -800,6 +809,11 @@ function renderAnaBody() {
   const periodNetPL = buildPeriodNetPLReport(from, to);
   const customerAging = buildCustomerAgingReport(to);
   const supplierPurchaseReport = buildSupplierPurchaseReport(from, to);
+  const analyticsReportTab = APP_STATE.analyticsReportTab || 'all';
+  const showSalesReport = analyticsReportTab === 'all' || analyticsReportTab === 'sales';
+  const showPnlReport = analyticsReportTab === 'all' || analyticsReportTab === 'pnl';
+  const showDueReport = analyticsReportTab === 'all' || analyticsReportTab === 'due';
+  const showStockReport = analyticsReportTab === 'all' || analyticsReportTab === 'stock';
   const stockHealth = buildAnalyticsStockHealth(
     APP_STATE.inventory, APP_STATE.sales, from, to, APP_STATE.purchases, APP_STATE.medicines
   );
@@ -867,6 +881,21 @@ function renderAnaBody() {
   const maxDay = Math.max(...days.map(dt => dayMap[dt] || 0), 1);
 
   document.getElementById('ana-body').innerHTML = `
+    ${renderAnalyticsReportTabs()}
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-2 mb-4" aria-label="Executive summary">
+      ${[
+        ['Net Revenue', periodNetPL.netRevenue, 'fa-sack-dollar', 'text-brand'],
+        ['Net Profit/Loss', periodNetPL.netProfit, 'fa-chart-line', periodNetPL.netProfit >= 0 ? 'text-emerald-600' : 'text-red-600'],
+        ['Customer Receivable', customerAging.totalReceivable, 'fa-user-clock', 'text-red-600'],
+        ['Supplier Payable', supplierPurchaseReport.suppliers.reduce((sum, s) => sum + (Number(s.totalPayable) || 0), 0), 'fa-truck-field', 'text-amber-600'],
+        ['Dead / Slow Stock', deadStock.length + slowMovingStock.length, 'fa-box-open', 'text-orange-600'],
+      ].map(([label, value, icon, color]) => `
+        <div class="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5">
+          <div class="text-[10px] text-slate-400 truncate"><i class="fa-solid ${icon} mr-1"></i>${esc(label)}</div>
+          <div class="mt-1 font-mono font-bold text-sm ${color}">${label === 'Dead / Slow Stock' ? esc(value + ' টি') : '৳' + fmtK(value)}</div>
+        </div>`).join('')}
+    </div>
+    ${showSalesReport ? `
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
       ${statCard('মোট বিক্রয়', '৳' + fmtK(revenue), 'fa-sack-dollar', 'blue')}
       ${statCard('COGS', '৳' + fmtK(cogs), 'fa-boxes-stacked', 'orange')}
@@ -874,7 +903,12 @@ function renderAnaBody() {
       ${statCard('ইনভয়েস সংখ্যা', sales.length + ' টি', 'fa-receipt', 'red')}
     </div>
 
+    ` : ''}
+    ${showPnlReport || showDueReport ? `
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+      ${showPnlReport ? `
+      ${showDueReport ? `
+      ${showDueReport ? `
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-scale-balanced text-brand mr-1"></i> পিরিয়ড নেট লাভ-ক্ষতি</h5>
         <p class="text-[11px] text-slate-400 mb-3">${esc(from)} — ${esc(to)}</p>
@@ -899,6 +933,7 @@ function renderAnaBody() {
           <span class="font-mono font-extrabold ${periodNetPL.netProfit >= 0 ? 'text-emerald-600' : 'text-red-600'}">৳${fmt(periodNetPL.netProfit)}</span>
         </div>
       </div>
+      ` : ''}
 
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-user-clock text-brand mr-1"></i> কাস্টমার বকেয়া ও এজিং</h5>
@@ -919,6 +954,7 @@ function renderAnaBody() {
             </div>`).join('') : emptyRow('কোনো বকেয়া নেই')}
         </div>
       </div>
+      ` : ''}
 
       <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5">
         <h5 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1"><i class="fa-solid fa-truck-field text-brand mr-1"></i> সাপ্লায়ার বকেয়া ও ক্রয়</h5>
@@ -940,6 +976,9 @@ function renderAnaBody() {
           ${supplierPurchaseReport.topItems.slice(0, 5).map(item => `<div class="flex justify-between gap-2 text-[10px] py-0.5"><span class="truncate">${esc(item.name)}</span><span class="font-mono">${fmt(item.qty)} pcs · ৳${fmtK(item.value)}</span></div>`).join('')}
         </div>` : ''}
       </div>
+      ` : ''}
+    </div>
+    ` : ''}
     </div>
 
     <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 mb-4">
@@ -1049,6 +1088,7 @@ function renderAnaBody() {
       </div>
     </div>
 
+    ${showStockReport ? `
     <section class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mt-4">
       <div class="flex flex-wrap justify-between items-start gap-2 mb-4">
         <div>
@@ -1112,7 +1152,23 @@ function renderAnaBody() {
         ${stockAgeFilter === 'custom' ? `<span class="text-[11px] text-slate-400">${esc(from)} — ${esc(to)}</span>` : ''}
       </div>
 
-      <div class="max-h-[34rem] overflow-auto border border-slate-100 dark:border-slate-700 rounded-lg">
+      <div class="md:hidden grid grid-cols-1 gap-2">
+        ${filteredStock.length ? filteredStock.map(inv => {
+          const action = stockActions[inv.medId] || (inv.isDead ? 'ডিসকাউন্ট/প্রমোশন' : inv.daysLeft !== null && inv.daysLeft <= 60 ? 'রিটার্ন/রিপ্লেস' : 'পর্যবেক্ষণ');
+          const expiryText = inv.daysLeft === null ? 'মেয়াদ নেই' : inv.daysLeft <= 0 ? 'মেয়াদোত্তীর্ণ' : inv.daysLeft <= 30 ? '৩০ দিনের মধ্যে' : inv.daysLeft <= 60 ? '৬০ দিনের মধ্যে' : inv.daysLeft <= 90 ? '৯০ দিনের মধ্যে' : `${inv.daysLeft} দিন`;
+          const ageText = inv.neverSold ? 'কখনো বিক্রি হয়নি' : `${inv.daysSinceLastSold} দিন আগে`;
+          const reorderText = inv.suggestedReorderQty === null ? 'পর্যালোচনা করুন' : inv.suggestedReorderQty > 0 ? `${inv.suggestedReorderQty} pcs প্রস্তাব` : 'প্রয়োজন নেই';
+          return `<article class="rounded-lg border border-slate-200 dark:border-slate-700 p-3">
+            <div class="flex items-start justify-between gap-2"><div><div class="font-semibold text-sm text-slate-700 dark:text-slate-200">${esc(inv.brand || inv.medId)}</div><div class="text-[10px] ${inv.isDead ? 'text-red-600' : inv.isSlow ? 'text-amber-600' : 'text-emerald-600'}">${inv.isDead ? 'Dead Stock' : inv.isSlow ? 'Slow-Moving' : 'চলমান'}</div></div><span class="text-xs font-mono font-bold">৳${fmt(inv.costValue || 0)}</span></div>
+            <div class="mt-2 grid grid-cols-2 gap-2 text-[11px] text-slate-500"><span>স্টক <b class="font-mono text-slate-700 dark:text-slate-200">${fmt(inv.stock)} pcs</b></span><span>Velocity <b class="font-mono text-slate-700 dark:text-slate-200">${fmt(inv.velocity)}</b></span><span>সর্বশেষ বিক্রি <b>${esc(ageText)}</b></span><span>Expiry <b>${esc(expiryText)}</b></span></div>
+            <div class="mt-2 text-[11px] text-slate-500">রি-অর্ডার: <b class="text-slate-700 dark:text-slate-200">${esc(reorderText)}</b></div>
+            <select data-stock-action-med="${esc(inv.medId)}" onchange="setAnalyticsStockAction(this.dataset.stockActionMed, this.value)" class="mt-2 w-full px-2 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+              ${actionOptions.map(option => `<option value="${esc(option)}" ${action === option ? 'selected' : ''}>${esc(option)}</option>`).join('')}
+            </select>
+          </article>`;
+        }).join('') : emptyRow('এই ফিল্টারে কোনো stocked item নেই')}
+      </div>
+      <div class="hidden md:block max-h-[34rem] overflow-auto border border-slate-100 dark:border-slate-700 rounded-lg">
         <table class="w-full min-w-[1160px] text-xs">
           <thead class="sticky top-0 bg-slate-50 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
             <tr>
@@ -1193,6 +1249,7 @@ function renderAnaBody() {
       </div>
       <p class="text-[10px] text-slate-400 mt-2">Dead/Slow সীমা ও Expiry রেজাল্টে কোনো অতিরিক্ত Firestore read হয় না। “সবচেয়ে বেশিদিন অবিক্রিত” কখনো-না-বিক্রি আগে, তারপর পুরনো সর্বশেষ বিক্রি সর্বোচ্চ বয়স, শেষে Cost Value অনুযায়ী সাজায়। রি-অর্ডার প্রস্তাব = ৩৩ দিনের (৩০ দিন + ৩ দিনের buffer) বিক্রয়-চাহিদা বা reorder level—যেটি বেশি—থেকে বর্তমান stock বাদ; বিক্রয় শূন্য হলে পর্যালোচনা ছাড়া পরিমাণ প্রস্তাব করা হয় না। ক্রয়-interval কেবল লোড করা purchase history-র ক্রয়-তারিখ থেকে। অ্যাকশন নির্বাচন শুধু এই সেশনের UI state-এ রাখা হয়; POS, FEFO স্টক বা Firestore-এ কোনো পরিবর্তন হয় না।</p>
     </section>
+    ` : ''}
   `;
 }
 
