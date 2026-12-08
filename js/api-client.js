@@ -1808,13 +1808,51 @@ async function cgetDoc(ref) {
 }
 
 // ── GLOBAL MEDICINE MASTER (২১k তালিকা) ──
+const _GLOBAL_MED_CACHE_KEY = 'sohojtech_global_med_prefix_v1';
+const _GLOBAL_MED_TTL_MS = 24 * 60 * 60 * 1000;
+const _globalMedMemCache = new Map();
+function _readGlobalMedCache(key) {
+  const now = Date.now();
+  const mem = _globalMedMemCache.get(key);
+  if (mem && now - mem.ts < _GLOBAL_MED_TTL_MS) return mem.items;
+  try {
+    const raw = localStorage.getItem(_GLOBAL_MED_CACHE_KEY);
+    if (!raw) return null;
+    const store = JSON.parse(raw);
+    const entry = store && store[key];
+    if (entry && now - entry.ts < _GLOBAL_MED_TTL_MS && Array.isArray(entry.items)) {
+      _globalMedMemCache.set(key, entry);
+      return entry.items;
+    }
+  } catch (_) {}
+  return null;
+}
+function _writeGlobalMedCache(key, items) {
+  const entry = { ts: Date.now(), items };
+  _globalMedMemCache.set(key, entry);
+  try {
+    const raw = localStorage.getItem(_GLOBAL_MED_CACHE_KEY);
+    const store = raw ? JSON.parse(raw) : {};
+    const keys = Object.keys(store);
+    if (keys.length >= 150) {
+      keys.sort((a, b) => (store[a]?.ts || 0) - (store[b]?.ts || 0));
+      keys.slice(0, keys.length - 120).forEach(k => delete store[k]);
+    }
+    store[key] = entry;
+    localStorage.setItem(_GLOBAL_MED_CACHE_KEY, JSON.stringify(store));
+  } catch (_) {}
+}
 async function apiSearchGlobalMedicines(prefix) {
   try {
     const p = prefix.trim().toLowerCase();
     if (!p) return { success: true, results: [] };
+    const cached = _readGlobalMedCache(p);
+    if (cached) return { success: true, results: cached, fromCache: true };
     const snap = await fbDb.collection('globalMedicines')
       .orderBy('brandLower').startAt(p).endAt(p + '\uf8ff').limit(25).get();
-    return { success: true, results: snap.docs.map(d => d.data()) };
+    const results = snap.docs.map(d => d.data());
+    if (results.length > 0) _writeGlobalMedCache(p, results);
+    return { success: true, results };
   } catch (err) { return { success: false, message: humanizeError(err), results: [] }; }
 }
 
