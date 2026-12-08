@@ -909,14 +909,11 @@ function editChamberVisit(visitId) {
   document.getElementById('chamber-age').value = visit.age || 0;
   document.getElementById('chamber-service-domain').value = chamberServiceDomain(visit);
   document.getElementById('chamber-category').value = CHAMBER_CATEGORIES.includes(visit.category) ? visit.category : 'General';
-  const _st=document.getElementById("chamber-status");if(_st){_st.value=chamberVisitStatus(visit);delete _st.dataset.manualTouch;}
+  {const e=document.getElementById("chamber-status");if(e){e.value=chamberVisitStatus(visit);delete e.dataset.manualTouch;}}
   const _ad=document.getElementById("chamber-address");if(_ad)_ad.value=visit.address||"";
   const _vt=document.getElementById("chamber-vitals");if(_vt)_vt.value=visit.vitals||"";
   const _dg=document.getElementById("chamber-diagnosis");if(_dg)_dg.value=visit.diagnosis||"";
   const _st=document.getElementById("chamber-status");if(_st){_st.value=chamberVisitStatus(visit);delete _st.dataset.manualTouch;}
-  const _ad=document.getElementById("chamber-address");if(_ad)_ad.value=visit.address||"";
-  const _vt=document.getElementById("chamber-vitals");if(_vt)_vt.value=visit.vitals||"";
-  const _dg=document.getElementById("chamber-diagnosis");if(_dg)_dg.value=visit.diagnosis||"";
   document.getElementById('chamber-note').value = visit.note || '';
   document.getElementById('chamber-followup').value = visit.followUpDate || '';
   document.getElementById('chamber-fee').value = visit.fee || 0;
@@ -964,10 +961,9 @@ function cancelChamberEdit() {
   document.getElementById('chamber-age').value = '';
   document.getElementById('chamber-service-domain').value = 'chamber';
   document.getElementById('chamber-category').value = 'Ortho';
-  const _st=document.getElementById("chamber-status");if(_st){_st.value="Completed";delete _st.dataset.manualTouch;}
+  {const e=document.getElementById("chamber-status");if(e){e.value="Completed";delete e.dataset.manualTouch;}}
   ["chamber-address","chamber-vitals","chamber-diagnosis"].forEach(id=>{const el=document.getElementById(id);if(el)el.value="";});
   const _st=document.getElementById("chamber-status");if(_st){_st.value="Completed";delete _st.dataset.manualTouch;}
-  ["chamber-address","chamber-vitals","chamber-diagnosis"].forEach(id=>{const el=document.getElementById(id);if(el)el.value="";});
   document.getElementById('chamber-note').value = '';
   document.getElementById('chamber-followup').value = '';
   chamberPrescriptionDraft = [];
