@@ -17,7 +17,7 @@ const CHANGELOG_STORAGE_KEY = 'pharmacy-last-seen-version';
 // নতুন → পুরনো অর্ডারে (সবচেয়ে সাম্প্রতিক এন্ট্রি সবার উপরে)
 const CHANGELOG = [
   {
-    version: '5.1.0-pwa-v69',
+    version: '5.1.0-pwa-v70',
     date: '২০২৬-১২-০৮',
     items: [
       'POS FEFO এখন বিক্রির তারিখ অনুযায়ী মেয়াদোত্তীর্ণ ব্যাচ বাদ দেয়; customer/supplier return-এ stock ও due validation শক্ত করা হয়েছে',
