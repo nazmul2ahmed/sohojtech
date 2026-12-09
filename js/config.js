@@ -2,7 +2,7 @@
 
 const APP_CONFIG = {
   appName: 'SohojTech Pharmacy',
-  version: '5.1.0-pwa-v70',
+  version: '20261209_3',
 
   firebase: {
     apiKey: "AIzaSyA7XWSz2nM_24QSabkORPIuJQqRc3IaTFU",

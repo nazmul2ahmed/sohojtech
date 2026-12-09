@@ -97,6 +97,93 @@ function normalizeReferralPartnerList(rawList, fallbackList) {
   return Array.from(map.entries()).map(([name, role]) => ({ name, role }));
 }
 
+const DEFAULT_CHAMBER_PRESCRIPTION_PRESETS = {
+  dose: ['1 tab', '1/2 tab', '5 ml', '10 ml'],
+  frequency: ['OD', 'BD', 'TDS', 'QHS', 'SOS'],
+  duration: ['3 দিন', '5 দিন', '7 দিন', '14 দিন', '1 মাস'],
+  instruction: ['খাবার পর', 'খাবার আগে', 'রাতে শোয়ার আগে', 'প্রয়োজনে'],
+};
+
+function getChamberPrescriptionPresets(kind) {
+  const k = ['dose', 'frequency', 'duration', 'instruction'].includes(kind) ? kind : 'dose';
+  const cfg = loadChamberCustomConfig();
+  const list = cfg.prescriptionPresets && Array.isArray(cfg.prescriptionPresets[k])
+    ? cfg.prescriptionPresets[k]
+    : DEFAULT_CHAMBER_PRESCRIPTION_PRESETS[k];
+  return list.slice();
+}
+
+function addChamberPrescriptionPresetPill(kind, inputId, refreshFnName) {
+  const k = ['dose', 'frequency', 'duration', 'instruction'].includes(kind) ? kind : 'dose';
+  const input = document.getElementById(inputId);
+  const val = String(input?.value || '').trim();
+  if (!val) return toast('আগে কুইক-পিলের মান লিখুন।', 'w');
+  const cfg = loadChamberCustomConfig();
+  cfg.prescriptionPresets = cfg.prescriptionPresets || {
+    dose: DEFAULT_CHAMBER_PRESCRIPTION_PRESETS.dose.slice(),
+    frequency: DEFAULT_CHAMBER_PRESCRIPTION_PRESETS.frequency.slice(),
+    duration: DEFAULT_CHAMBER_PRESCRIPTION_PRESETS.duration.slice(),
+    instruction: DEFAULT_CHAMBER_PRESCRIPTION_PRESETS.instruction.slice(),
+  };
+  if (!cfg.prescriptionPresets[k].includes(val)) {
+    cfg.prescriptionPresets[k].push(val);
+    saveChamberCustomConfig(cfg);
+  }
+  if (input) input.value = '';
+  if (refreshFnName && typeof window[refreshFnName] === 'function') {
+    window[refreshFnName]();
+  }
+  toast('কুইক-পিল যোগ হয়েছে।', 's');
+}
+
+function removeChamberPrescriptionPresetPill(kind, pillVal, refreshFnName) {
+  const k = ['dose', 'frequency', 'duration', 'instruction'].includes(kind) ? kind : 'dose';
+  const cfg = loadChamberCustomConfig();
+  const base = (cfg.prescriptionPresets && Array.isArray(cfg.prescriptionPresets[k]))
+    ? cfg.prescriptionPresets[k]
+    : DEFAULT_CHAMBER_PRESCRIPTION_PRESETS[k].slice();
+  const next = base.filter(x => x !== pillVal);
+  if (!next.length) return toast('অন্তত একটি কুইক-পিল রাখা দরকার।', 'w');
+  cfg.prescriptionPresets = cfg.prescriptionPresets || {};
+  cfg.prescriptionPresets[k] = next;
+  saveChamberCustomConfig(cfg);
+  if (refreshFnName && typeof window[refreshFnName] === 'function') {
+    window[refreshFnName]();
+  }
+  toast('কুইক-পিল বাদ দেওয়া হয়েছে।', 's');
+}
+
+function renderChamberPrescriptionPillRow(kind, targetInputId, refreshFnName, options = {}) {
+  const k = ['dose', 'frequency', 'duration', 'instruction'].includes(kind) ? kind : 'dose';
+  const labelMap = {
+    dose: 'ডোজ পিল',
+    frequency: 'ফ্রিকোয়েন্সি পিল',
+    duration: 'সময়কাল পিল',
+    instruction: 'নির্দেশনা পিল',
+  };
+  const pills = getChamberPrescriptionPresets(k);
+  const addInputId = `chamber-pill-add-${k}-${String(targetInputId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  const pillHtml = pills.map(v => `
+    <span class="inline-flex items-center rounded-full border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 overflow-hidden">
+      <button type="button" onclick="quickFillChamberPrescriptionField('${k}','${esc(v)}','${esc(targetInputId)}')" class="px-2 py-0.5 text-[10px] text-slate-700 dark:text-slate-200 hover:text-brand">${esc(v)}</button>
+      <button type="button" onclick="removeChamberPrescriptionPresetPill('${k}','${esc(v)}','${esc(refreshFnName || '')}')" class="pr-1.5 pl-0.5 py-0.5 text-[10px] text-slate-400 hover:text-rose-600" title="পিল বাদ দিন">&times;</button>
+    </span>`).join('');
+  if (options.compact) {
+    return `<div class="flex flex-wrap items-center gap-1 mt-1">${pillHtml}</div>`;
+  }
+  return `
+    <div class="space-y-1">
+      <div class="text-[10px] font-semibold text-slate-400">${labelMap[k]}</div>
+      <div class="flex flex-wrap gap-1">${pillHtml}</div>
+      <div class="flex gap-1.5">
+        <input id="${addInputId}" type="text" maxlength="60" placeholder="নতুন ${labelMap[k]} লিখুন"
+          class="flex-1 min-w-[120px] px-2 py-1 text-[11px] border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+        <button type="button" onclick="addChamberPrescriptionPresetPill('${k}','${addInputId}','${esc(refreshFnName || '')}')"
+          class="px-2 py-1 text-[11px] font-semibold rounded bg-slate-800 dark:bg-slate-600 text-white">+ যোগ</button>
+      </div>
+    </div>`;
+}
+
 function loadChamberCustomConfig() {
   const fallback = {
     chamberCategories: CHAMBER_CATEGORIES.slice(),
@@ -115,6 +202,7 @@ function loadChamberCustomConfig() {
       const cleaned = arr.map(x => String(x || '').trim()).filter(Boolean);
       return cleaned.length ? [...new Set(cleaned)] : def.slice();
     };
+    const pSrc = parsed.prescriptionPresets && typeof parsed.prescriptionPresets === 'object' ? parsed.prescriptionPresets : {};
     return {
       chamberCategories: cleanArr(parsed.chamberCategories, fallback.chamberCategories),
       homecareCategories: cleanArr(parsed.homecareCategories, fallback.homecareCategories),
@@ -122,6 +210,12 @@ function loadChamberCustomConfig() {
       chamberNoteChips: cleanArr(parsed.chamberNoteChips, fallback.chamberNoteChips),
       homecareNoteChips: cleanArr(parsed.homecareNoteChips, fallback.homecareNoteChips),
       vitalsFields: normalizeVitalsFieldsList(parsed.vitalsFields),
+      prescriptionPresets: {
+        dose: cleanArr(pSrc.dose, DEFAULT_CHAMBER_PRESCRIPTION_PRESETS.dose),
+        frequency: cleanArr(pSrc.frequency, DEFAULT_CHAMBER_PRESCRIPTION_PRESETS.frequency),
+        duration: cleanArr(pSrc.duration, DEFAULT_CHAMBER_PRESCRIPTION_PRESETS.duration),
+        instruction: cleanArr(pSrc.instruction, DEFAULT_CHAMBER_PRESCRIPTION_PRESETS.instruction),
+      },
     };
   } catch (_) {
     return fallback;
@@ -566,6 +660,9 @@ function renderChamberModule() {
 
       <section class="space-y-4">
         <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
+          <div id="chamber-serial-queue-board" class="text-sm text-slate-500">সিরিয়াল কিউ লোড হচ্ছে...</div>
+        </div>
+        <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
           <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2">
             <i class="fa-solid fa-calendar-check text-brand mr-1"></i> ফলো-আপ / কেয়ার
           </h3>
@@ -694,6 +791,45 @@ function chamberVitalsDomId(label) {
   return `chamber-vital-f_${Math.abs(h)}`;
 }
 
+const VITALS_QUICK_PRESETS = {
+  BP: ['120/80', '110/70', '130/85', '140/90'],
+  Pulse: ['72', '76', '80', '84'],
+  Temp: ['98.4', '98.6', '99.0', '100.2'],
+  SpO2: ['98%', '97%', '99%', '95%'],
+  RBS: ['5.5', '6.0', '7.8', '110'],
+  Weight: ['55 kg', '60 kg', '65 kg', '70 kg'],
+  RR: ['16', '18', '20'],
+  BMI: ['22.0', '23.5', '24.9'],
+};
+
+function normalizeBpInputValue(rawVal) {
+  const txt = String(rawVal || '').trim();
+  if (!txt) return '';
+  const match = txt.match(/(\d{2,3})\s*[\/\-\\s]+\s*(\d{2,3})/);
+  if (match) {
+    return `${match[1]}/${match[2]}`;
+  }
+  return txt;
+}
+
+function formatChamberVitalForSave(label, rawVal) {
+  const val = String(rawVal || '').trim();
+  if (!val) return '';
+  if (String(label || '').trim().toLowerCase() === 'bp') {
+    const bp = normalizeBpInputValue(val);
+    return /mmhg/i.test(bp) ? bp : `${bp} mmHg`;
+  }
+  return val;
+}
+
+function applyChamberVitalPreset(vitalLabel, presetVal) {
+  const input = document.getElementById(chamberVitalsDomId(vitalLabel));
+  if (!input) return;
+  input.value = String(presetVal || '');
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+}
+
 function renderChamberVitalsFields(initialMapOrText) {
   const host = document.getElementById('chamber-vitals-fields-grid');
   if (!host) return;
@@ -704,12 +840,20 @@ function renderChamberVitalsFields(initialMapOrText) {
   host.innerHTML = fields.map(f => {
     const id = chamberVitalsDomId(f.label);
     const val = currentValues[f.label] || '';
+    const presets = VITALS_QUICK_PRESETS[f.label] || [];
+    const presetHtml = presets.length
+      ? `<div class="flex flex-wrap gap-1 mt-1.5">${presets.map(pv => `<button type="button" onclick="applyChamberVitalPreset('${esc(f.label)}', '${esc(pv)}')" class="px-1.5 py-0.5 text-[10px] rounded bg-slate-200/80 dark:bg-slate-600 text-slate-700 dark:text-slate-100 hover:bg-brand hover:text-white transition">${esc(pv)}</button>`).join('')}</div>`
+      : '';
+    const onBlurAttr = String(f.label || '').trim().toLowerCase() === 'bp'
+      ? ` onblur="this.value=normalizeBpInputValue(this.value)"`
+      : '';
     return `
-      <div>
+      <div class="bg-white/80 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 rounded-lg p-2">
         <label for="${id}" class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">${esc(f.label)}</label>
-        <input id="${id}" data-vital-label="${esc(f.label)}" type="text" maxlength="80" value="${esc(val)}"
+        <input id="${id}" data-vital-label="${esc(f.label)}" type="text" maxlength="80" value="${esc(val)}"${onBlurAttr}
           placeholder="${esc(f.placeholder || f.label)}"
-          class="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+          class="w-full px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+        ${presetHtml}
       </div>`;
   }).join('');
 }
@@ -810,7 +954,8 @@ function collectChamberVitalsPayload() {
   if (host && host.querySelectorAll('[data-vital-label]').length) {
     fields.forEach(f => {
       const el = document.getElementById(chamberVitalsDomId(f.label));
-      const val = el ? String(el.value || '').trim() : '';
+      const rawVal = el ? String(el.value || '').trim() : '';
+      const val = formatChamberVitalForSave(f.label, rawVal);
       if (val) {
         vitalsMap[f.label] = val;
         parts.push(`${f.label}: ${val}`);
@@ -1146,19 +1291,158 @@ function sendChamberPrescriptionsToPOS(visitId) {
   toast(`${added}টি স্টকযুক্ত প্রেসক্রিপশন আইটেম POS-এ যোগ হয়েছে।`, 's');
 }
 
+function buildChamberPrescriptionRecordForPreview(visitId) {
+  const doctorProfile = getChamberDoctorProfile();
+  if (visitId) {
+    const visit = findChamberVisit(visitId);
+    if (!visit) return null;
+    return {
+      isDraft: false,
+      doctorProfile,
+      orgName: getChamberOrgName(),
+      name: visit.name || '',
+      age: visit.age || '',
+      phone: visit.phone || '',
+      address: visit.address || '',
+      date: visit.date || '',
+      domainText: chamberServiceDomain(visit) === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার',
+      category: visit.category || '',
+      vitals: visit.vitals || '',
+      diagnosis: visit.diagnosis || '',
+      note: visit.note || '',
+      followUpDate: visit.followUpDate || '',
+      items: Array.isArray(visit.prescriptionItems) ? visit.prescriptionItems : [],
+    };
+  }
+  const vitalsPayload = typeof collectChamberVitalsPayload === 'function' ? collectChamberVitalsPayload() : { vitals: '' };
+  const domainVal = document.getElementById('chamber-service-domain')?.value || 'chamber';
+  return {
+    isDraft: true,
+    doctorProfile,
+    orgName: getChamberOrgName(),
+    name: document.getElementById('chamber-name')?.value.trim() || 'নাম উল্লেখ নেই',
+    age: document.getElementById('chamber-age')?.value.trim() || '',
+    phone: document.getElementById('chamber-phone')?.value.trim() || '',
+    address: document.getElementById('chamber-address')?.value.trim() || '',
+    date: document.getElementById('chamber-date')?.value || chamberSelectedDate || '',
+    domainText: domainVal === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার',
+    category: document.getElementById('chamber-category')?.value || '',
+    vitals: vitalsPayload.vitals || '',
+    diagnosis: document.getElementById('chamber-diagnosis')?.value.trim() || '',
+    note: document.getElementById('chamber-note')?.value.trim() || '',
+    followUpDate: document.getElementById('chamber-followup')?.value || '',
+    items: Array.isArray(chamberPrescriptionDraft) ? chamberPrescriptionDraft.slice() : [],
+  };
+}
+
+function renderChamberPrescriptionSheetHtml(rec) {
+  const rows = rec.items.length
+    ? rec.items.map((item, index) => `
+      <tr>
+        <td style="width:36px;text-align:center">${index + 1}</td>
+        <td><strong>${esc(item.name || '')}</strong></td>
+        <td>${esc([item.dosage, item.frequency, item.duration].filter(Boolean).join(' · ') || '-')}</td>
+        <td>${esc(item.instruction || '-')}</td>
+      </tr>`).join('')
+    : '<tr><td colspan="4" style="text-align:center;color:#64748b">কোনো প্রেসক্রিপশন আইটেম যোগ হয়নি</td></tr>';
+
+  const metaBits = [
+    rec.date ? `তারিখ: ${esc(rec.date)}` : '',
+    `ধরন: ${esc(rec.domainText)}`,
+    rec.category ? `বিভাগ: ${esc(rec.category)}` : '',
+  ].filter(Boolean).join(' · ');
+
+  const clinicalBits = [
+    rec.vitals ? `<strong>ভাইটালস:</strong> ${esc(rec.vitals)}` : '',
+    rec.diagnosis ? `<strong>ডায়াগনসিস:</strong> ${esc(rec.diagnosis)}` : '',
+  ].filter(Boolean).join(' &nbsp;|&nbsp; ');
+
+  const dp = rec.doctorProfile || {};
+  const hasDocHeader = dp.name || dp.degree || dp.regNo || dp.specialty;
+  const hasDocFooter = dp.chamberAddress || dp.contact;
+
+  return `
+    <div style="border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+      <div>
+        <div style="font-size:18px;font-weight:700;color:#0f172a">${esc(rec.orgName)}</div>
+        ${hasDocHeader ? `
+          <div style="margin-top:4px;font-size:12px;color:#0f172a">
+            ${dp.name ? `<strong>${esc(dp.name)}</strong>` : ''}
+            ${dp.regNo ? ` <span style="color:#475569">· রেজি: ${esc(dp.regNo)}</span>` : ''}
+            ${dp.degree ? `<div style="font-size:11px;color:#334155">${esc(dp.degree)}</div>` : ''}
+            ${dp.specialty ? `<div style="font-size:11px;color:#475569">${esc(dp.specialty)}</div>` : ''}
+          </div>` : ''}
+        <div style="font-size:12px;color:#475569;margin-top:3px">প্রেসক্রিপশন${rec.isDraft ? ' (ড্রাফট প্রিভিউ)' : ''}</div>
+      </div>
+      <div style="font-size:12px;color:#334155;text-align:right">${metaBits}</div>
+    </div>
+    <div style="font-size:13px;color:#0f172a;margin-bottom:8px">
+      <strong>রোগী:</strong> ${esc(rec.name)}
+      ${rec.age ? ` · <strong>বয়স:</strong> ${esc(rec.age)}` : ''}
+      ${rec.phone ? ` · <strong>ফোন:</strong> ${esc(rec.phone)}` : ''}
+      ${rec.address ? `<br><strong>ঠিকানা:</strong> ${esc(rec.address)}` : ''}
+    </div>
+    ${clinicalBits ? `<div style="font-size:12px;color:#1e293b;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;margin-bottom:10px">${clinicalBits}</div>` : ''}
+    <div style="font-weight:700;font-size:13px;color:#0f172a;margin-bottom:6px">Rx</div>
+    <table style="width:100%;border-collapse:collapse;margin-bottom:12px">
+      <thead>
+        <tr>
+          <th style="border:1px solid #cbd5e1;padding:7px 8px;background:#f1f5f9;font-size:12px;text-align:center">#</th>
+          <th style="border:1px solid #cbd5e1;padding:7px 8px;background:#f1f5f9;font-size:12px;text-align:left">ওষুধ / আইটেম</th>
+          <th style="border:1px solid #cbd5e1;padding:7px 8px;background:#f1f5f9;font-size:12px;text-align:left">ডোজ · ফ্রিকোয়েন্সি · সময়কাল</th>
+          <th style="border:1px solid #cbd5e1;padding:7px 8px;background:#f1f5f9;font-size:12px;text-align:left">নির্দেশনা</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ${rec.note ? `<div style="font-size:12px;color:#334155;margin-bottom:6px"><strong>পরামর্শ / নোট:</strong> ${esc(rec.note)}</div>` : ''}
+    ${rec.followUpDate ? `<div style="font-size:12px;color:#0f766e;font-weight:600">পরবর্তী ফলো-আপ: ${esc(rec.followUpDate)}</div>` : ''}
+    ${hasDocFooter ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed #cbd5e1;font-size:11px;color:#475569">${esc([dp.chamberAddress, dp.contact].filter(Boolean).join(' · '))}</div>` : ''}`;
+}
+
+function closeChamberPrescriptionPreview() {
+  document.getElementById('chamber-prescription-preview-modal')?.remove();
+}
+
+function openChamberPrescriptionPreview(visitId) {
+  const rec = buildChamberPrescriptionRecordForPreview(visitId);
+  if (!rec) return showChamberError('ভিজিট পাওয়া যায়নি।');
+  closeChamberPrescriptionPreview();
+  const modal = document.createElement('div');
+  modal.id = 'chamber-prescription-preview-modal';
+  modal.dataset.visitId = visitId || '';
+  modal.className = 'fixed inset-0 z-[9997] bg-black/50 flex items-center justify-center p-4';
+  modal.innerHTML = `
+    <div class="bg-white dark:bg-slate-800 rounded-xl p-5 max-w-2xl w-full max-h-[90vh] overflow-y-auto space-y-4">
+      <div class="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-2.5">
+        <h4 class="font-bold text-slate-800 dark:text-white text-sm"><i class="fa-solid fa-file-prescription mr-1.5 text-brand"></i>প্রেসক্রিপশন প্রিভিউ</h4>
+        <button type="button" onclick="closeChamberPrescriptionPreview()" class="text-slate-400 hover:text-slate-600 text-lg leading-none">&times;</button>
+      </div>
+      <div class="bg-white text-slate-900 border border-slate-200 rounded-lg p-4 shadow-sm">
+        ${renderChamberPrescriptionSheetHtml(rec)}
+      </div>
+      <div class="flex flex-wrap justify-end gap-2">
+        <button type="button" onclick="openChamberDoctorProfileModal()" class="btn btn-secondary btn-sm"><i class="fa-solid fa-user-doctor mr-1"></i>ডাক্তার প্রোফাইল</button>
+        <button type="button" onclick="printChamberPrescription(${visitId ? `'${esc(visitId)}'` : 'null'})" class="btn btn-primary btn-sm"><i class="fa-solid fa-print mr-1"></i>প্রিন্ট করুন</button>
+        <button type="button" onclick="closeChamberPrescriptionPreview()" class="btn btn-secondary btn-sm">বন্ধ করুন</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  openAppModal(modal.id, closeChamberPrescriptionPreview);
+}
+
 function printChamberPrescription(visitId) {
-  const visit = findChamberVisit(visitId);
-  if (!visit) return showChamberError('ভিজিট পাওয়া যায়নি।');
-  const items = Array.isArray(visit.prescriptionItems) ? visit.prescriptionItems : [];
-  const rows = items.length ? items.map((item, index) => `
-    <tr><td>${index + 1}</td><td>${esc(item.name || '')}</td><td>${esc([item.dosage, item.frequency, item.duration].filter(Boolean).join(' · '))}</td><td>${esc(item.instruction || '')}</td></tr>`).join('')
-    : '<tr><td colspan="4">কোনো প্রেসক্রিপশন আইটেম নেই</td></tr>';
-  const printWindow = window.open('', '_blank', 'width=800,height=600');
-  if (!printWindow) return toast('Print popup ব্লক হয়েছে।', 'w');
-  printWindow.document.write(`<!doctype html><html><head><title>Prescription</title><style>body{font-family:sans-serif;padding:24px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:8px;text-align:left;font-size:13px}</style></head><body>
-    <h2>${esc(getChamberOrgName())}</h2><p><strong>${esc(visit.name || '')}</strong> · বয়স ${esc(visit.age || 0)} · ফোন ${esc(visit.phone || '')}</p>
-    <p>তারিখ: ${esc(visit.date || '')} · ধরন: ${esc(chamberServiceDomain(visit) === 'home_service' ? 'হোম সার্ভিস' : 'চেম্বার')} · বিভাগ: ${esc(visit.category || '')}</p>
-    <table><thead><tr><th>#</th><th>ওষুধ/আইটেম</th><th>ডোজ/ফ্রিকোয়েন্সি/সময়</th><th>নির্দেশনা</th></tr></thead><tbody>${rows}</tbody></table>
+  const rec = buildChamberPrescriptionRecordForPreview(visitId);
+  if (!rec) return showChamberError('ভিজিট পাওয়া যায়নি।');
+  const printWindow = window.open('', '_blank', 'width=840,height=640');
+  if (!printWindow) return toast('Print popup ব্লক হয়েছে। প্রিভিউ থেকে পুনরায় চেষ্টা করুন।', 'w');
+  printWindow.document.write(`<!doctype html><html><head><title>Prescription - ${esc(rec.name)}</title><style>
+    body{font-family:sans-serif;padding:24px;color:#0f172a}
+    table{width:100%;border-collapse:collapse}
+    th,td{border:1px solid #cbd5e1;padding:7px 8px;font-size:12px}
+    @media print{body{padding:12px}}
+  </style></head><body>
+    ${renderChamberPrescriptionSheetHtml(rec)}
   </body></html>`);
   printWindow.document.close();
   printWindow.focus();
@@ -1774,6 +2058,311 @@ async function renderChamberVisitLists() {
   }
 }
 
+const DEFAULT_CHAMBER_SERIAL_SLOTS = [
+  { id: 'morning', label: 'সকাল স্লট', window: '09:00 - 12:30', capacity: 25, domains: ['chamber', 'referral'] },
+  { id: 'evening', label: 'সন্ধ্যা স্লট', window: '16:00 - 21:00', capacity: 35, domains: ['chamber', 'referral'] },
+  { id: 'home_visit', label: 'হোম সার্ভিস স্লট', window: 'দিনব্যাপী নির্ধারিত', capacity: 15, domains: ['home_service'] },
+];
+
+const CHAMBER_SERIAL_META_STORAGE_KEY = 'sohojtech_chamber_serial_meta_v1';
+
+function loadChamberSerialSlots() {
+  const cfg = loadChamberCustomConfig();
+  const rawSlots = Array.isArray(cfg.serialSlots) && cfg.serialSlots.length ? cfg.serialSlots : DEFAULT_CHAMBER_SERIAL_SLOTS;
+  return rawSlots.map((sl, idx) => ({
+    id: String(sl.id || `slot_${idx + 1}`).trim(),
+    label: String(sl.label || `স্লট ${idx + 1}`).trim(),
+    window: String(sl.window || '').trim(),
+    capacity: Math.max(1, Number(sl.capacity) || 20),
+    domains: Array.isArray(sl.domains) && sl.domains.length ? sl.domains.slice() : ['chamber', 'home_service', 'referral'],
+  }));
+}
+
+function saveChamberSerialSlots(slots) {
+  const cfg = loadChamberCustomConfig();
+  cfg.serialSlots = slots;
+  saveChamberCustomConfig(cfg);
+}
+
+function loadChamberSerialMeta() {
+  try {
+    const raw = localStorage.getItem(CHAMBER_SERIAL_META_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveChamberSerialMeta(meta) {
+  try {
+    localStorage.setItem(CHAMBER_SERIAL_META_STORAGE_KEY, JSON.stringify(meta || {}));
+  } catch (_) {}
+}
+
+function classifyChamberVisitStream(visit) {
+  if (!visit) return 'chamber';
+  const dir = String(visit.referralDirection || '').trim();
+  const partner = String(visit.referralPartner || '').trim();
+  const cat = String(visit.category || '').toLowerCase();
+  if (dir === 'inbound' || dir === 'outbound' || partner || cat.includes('refer') || cat.includes('রেফার')) {
+    return 'referral';
+  }
+  if (typeof chamberServiceDomain === 'function' && chamberServiceDomain(visit) === 'home_service') {
+    return 'home_service';
+  }
+  return 'chamber';
+}
+
+function getSuggestedChamberSerialAndSlot(dateStr, streamKey) {
+  const targetDate = dateStr || chamberSelectedDate || todayStr();
+  const stream = ['chamber', 'home_service', 'referral'].includes(streamKey) ? streamKey : 'chamber';
+  const slots = loadChamberSerialSlots().filter(sl => sl.domains.includes(stream));
+  const fallbackSlot = slots[0] || loadChamberSerialSlots()[0];
+  const dayVisits = (chamberVisitData && chamberVisitData.date === targetDate && Array.isArray(chamberVisitData.dayVisits))
+    ? chamberVisitData.dayVisits
+    : [];
+  const meta = loadChamberSerialMeta();
+  const existingSerials = dayVisits.map((v, i) => {
+    const m = (v && v.id && meta[v.id]) || {};
+    const num = Number(m.serialNo || v.serialNo || (i + 1));
+    return Number.isFinite(num) && num > 0 ? num : (i + 1);
+  });
+  const nextSerial = existingSerials.length ? Math.max(...existingSerials) + 1 : 1;
+
+  const slotCounts = {};
+  dayVisits.forEach(v => {
+    const m = (v && v.id && meta[v.id]) || {};
+    const sId = m.slotId || v.slotId || (classifyChamberVisitStream(v) === 'home_service' ? 'home_visit' : 'evening');
+    slotCounts[sId] = (slotCounts[sId] || 0) + 1;
+  });
+
+  const openSlot = slots.find(sl => (slotCounts[sl.id] || 0) < sl.capacity) || fallbackSlot;
+  return {
+    serialNo: nextSerial,
+    slotId: openSlot ? openSlot.id : 'morning',
+    slotLabel: openSlot ? openSlot.label : 'সকাল স্লট',
+    slotCounts,
+  };
+}
+
+function assignChamberVisitSerialSlot(visitId, nextSlotId, nextSerialNo) {
+  if (!visitId) return;
+  const meta = loadChamberSerialMeta();
+  const current = meta[visitId] && typeof meta[visitId] === 'object' ? meta[visitId] : {};
+  meta[visitId] = {
+    ...current,
+    slotId: nextSlotId !== undefined ? nextSlotId : current.slotId,
+    serialNo: nextSerialNo !== undefined ? Math.max(1, Number(nextSerialNo) || 1) : current.serialNo,
+  };
+  saveChamberSerialMeta(meta);
+  renderChamberSerialQueueBoard();
+  toast('সিরিয়াল ও স্লট আপডেট হয়েছে।', 's');
+}
+
+function moveChamberVisitSerial(visitId, delta) {
+  const targetDate = chamberSelectedDate || todayStr();
+  const dayVisits = (chamberVisitData && chamberVisitData.date === targetDate && Array.isArray(chamberVisitData.dayVisits))
+    ? chamberVisitData.dayVisits.slice()
+    : [];
+  if (!dayVisits.length) return;
+  const ordered = getOrderedChamberQueueItems(dayVisits);
+  const idx = ordered.findIndex(v => v.id === visitId);
+  if (idx === -1) return;
+  const swapIdx = idx + delta;
+  if (swapIdx < 0 || swapIdx >= ordered.length) return;
+  const a = ordered[idx];
+  const b = ordered[swapIdx];
+  const meta = loadChamberSerialMeta();
+  const serialA = a._serialNo;
+  const serialB = b._serialNo;
+  meta[a.id] = { ...(meta[a.id] || {}), serialNo: serialB };
+  meta[b.id] = { ...(meta[b.id] || {}), serialNo: serialA };
+  saveChamberSerialMeta(meta);
+  renderChamberSerialQueueBoard();
+}
+
+function addChamberSerialSlotConfig() {
+  const labelEl = document.getElementById('chamber-new-slot-label');
+  const windowEl = document.getElementById('chamber-new-slot-window');
+  const capEl = document.getElementById('chamber-new-slot-cap');
+  const domainEl = document.getElementById('chamber-new-slot-domain');
+  const label = String(labelEl?.value || '').trim();
+  if (!label) return toast('আগে স্লটের নাম লিখুন।', 'w');
+  const win = String(windowEl?.value || '').trim() || 'নির্ধারিত সময়';
+  const cap = Math.max(1, Number(capEl?.value) || 20);
+  const domVal = domainEl?.value || 'all';
+  const domains = domVal === 'all' ? ['chamber', 'home_service', 'referral'] : [domVal];
+  const id = 'slot_' + Date.now();
+  const slots = loadChamberSerialSlots();
+  slots.push({ id, label, window: win, capacity: cap, domains });
+  saveChamberSerialSlots(slots);
+  if (labelEl) labelEl.value = '';
+  if (windowEl) windowEl.value = '';
+  renderChamberSerialQueueBoard();
+  toast('নতুন স্লট যুক্ত হয়েছে।', 's');
+}
+
+function removeChamberSerialSlotConfig(slotId) {
+  const slots = loadChamberSerialSlots();
+  if (slots.length <= 1) return toast('অন্তত একটি স্লট রাখা দরকার।', 'w');
+  const next = slots.filter(sl => sl.id !== slotId);
+  saveChamberSerialSlots(next);
+  renderChamberSerialQueueBoard();
+  toast('স্লট বাদ দেওয়া হয়েছে।', 's');
+}
+
+function getOrderedChamberQueueItems(visits) {
+  const meta = loadChamberSerialMeta();
+  const slots = loadChamberSerialSlots();
+  const slotMap = Object.fromEntries(slots.map(sl => [sl.id, sl]));
+  return (Array.isArray(visits) ? visits : []).map((v, i) => {
+    const stream = classifyChamberVisitStream(v);
+    const m = (v && v.id && meta[v.id]) || {};
+    const slotId = m.slotId || v.slotId || (stream === 'home_service' ? 'home_visit' : 'evening');
+    const serialNo = Number(m.serialNo || v.serialNo || (i + 1));
+    return {
+      ...v,
+      _stream: stream,
+      _slotId: slotId,
+      _slotLabel: (slotMap[slotId] && slotMap[slotId].label) || slotId,
+      _serialNo: Number.isFinite(serialNo) && serialNo > 0 ? serialNo : (i + 1),
+    };
+  }).sort((a, b) => a._serialNo - b._serialNo);
+}
+
+let chamberActiveQueueStream = 'all';
+
+function setChamberQueueStreamFilter(stream) {
+  chamberActiveQueueStream = ['all', 'chamber', 'home_service', 'referral'].includes(stream) ? stream : 'all';
+  renderChamberSerialQueueBoard();
+}
+
+function renderChamberSerialQueueBoard() {
+  const host = document.getElementById('chamber-serial-queue-board');
+  if (!host) return;
+  const targetDate = chamberSelectedDate || todayStr();
+  const rawVisits = (chamberVisitData && chamberVisitData.date === targetDate && Array.isArray(chamberVisitData.dayVisits))
+    ? chamberVisitData.dayVisits
+    : [];
+  const ordered = getOrderedChamberQueueItems(rawVisits);
+  const slots = loadChamberSerialSlots();
+  const suggestion = getSuggestedChamberSerialAndSlot(targetDate, chamberActiveQueueStream === 'all' ? 'chamber' : chamberActiveQueueStream);
+
+  const counts = {
+    all: ordered.length,
+    chamber: ordered.filter(x => x._stream === 'chamber').length,
+    home_service: ordered.filter(x => x._stream === 'home_service').length,
+    referral: ordered.filter(x => x._stream === 'referral').length,
+  };
+
+  const filtered = chamberActiveQueueStream === 'all'
+    ? ordered
+    : ordered.filter(x => x._stream === chamberActiveQueueStream);
+
+  const streamBadge = (st) => {
+    if (st === 'home_service') return '<span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-teal-50 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300">হোম সার্ভিস</span>';
+    if (st === 'referral') return '<span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">রেফারেল</span>';
+    return '<span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">চেম্বার</span>';
+  };
+
+  const slotCards = slots.map(sl => {
+    const used = ordered.filter(x => x._slotId === sl.id).length;
+    const pct = Math.min(100, Math.round((used / Math.max(1, sl.capacity)) * 100));
+    return `
+      <div class="border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 bg-slate-50/70 dark:bg-slate-800/70 space-y-1">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-xs font-bold text-slate-800 dark:text-white">${esc(sl.label)}</span>
+          <span class="text-[11px] font-semibold text-brand">${used}/${sl.capacity}</span>
+        </div>
+        <div class="text-[10px] text-slate-500">${esc(sl.window)}</div>
+        <div class="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+          <div class="h-full bg-brand" style="width:${pct}%"></div>
+        </div>
+      </div>`;
+  }).join('');
+
+  const rowsHtml = filtered.length
+    ? filtered.map((item, idx) => {
+      const st = String(item.status || 'Scheduled');
+      const slotOptions = slots.map(sl => `<option value="${esc(sl.id)}" ${item._slotId === sl.id ? 'selected' : ''}>${esc(sl.label)}</option>`).join('');
+      const extraInfo = item._stream === 'home_service'
+        ? (item.address ? `ঠিকানা: ${item.address}` : '')
+        : (item._stream === 'referral'
+          ? `রেফারেল: ${item.referralPartner || item.category || ''}`
+          : (item.category || ''));
+      return `
+        <div class="border border-slate-200 dark:border-slate-700 rounded-lg p-3 bg-white dark:bg-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-start gap-2.5 min-w-0">
+            <span class="px-2 py-1 text-xs font-bold rounded-md bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shrink-0">#${item._serialNo}</span>
+            <div class="min-w-0 space-y-0.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-sm font-bold text-slate-800 dark:text-white">${esc(item.name || 'নাম নেই')}</span>
+                ${streamBadge(item._stream)}
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">${esc(st)}</span>
+              </div>
+              <div class="text-xs text-slate-500 flex flex-wrap gap-2">
+                ${item.phone ? `<span><i class="fa-solid fa-phone mr-1"></i>${esc(item.phone)}</span>` : ''}
+                ${extraInfo ? `<span>· ${esc(extraInfo)}</span>` : ''}
+                ${item.vitals ? `<span>· ${esc(item.vitals)}</span>` : ''}
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <select onchange="assignChamberVisitSerialSlot('${esc(item.id)}', this.value)" class="px-2 py-1 text-[11px] border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+              ${slotOptions}
+            </select>
+            ${idx > 0 ? `<button type="button" onclick="moveChamberVisitSerial('${esc(item.id)}', -1)" class="px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-600" title="উপরে নিন"><i class="fa-solid fa-arrow-up"></i></button>` : ''}
+            ${idx < filtered.length - 1 ? `<button type="button" onclick="moveChamberVisitSerial('${esc(item.id)}', 1)" class="px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-600" title="নিচে নিন"><i class="fa-solid fa-arrow-down"></i></button>` : ''}
+            ${item.id ? `<button type="button" onclick="editChamberVisit('${esc(item.id)}')" class="px-2 py-1 text-[11px] font-semibold rounded bg-brand/10 text-brand">ওপেন</button>` : ''}
+            ${item.id && st === 'Scheduled' ? `<button type="button" onclick="quickCompleteChamberVisit('${esc(item.id)}')" class="px-2 py-1 text-[11px] font-semibold rounded bg-emerald-50 text-emerald-700">সম্পন্ন</button>` : ''}
+          </div>
+        </div>`;
+    }).join('')
+    : '<div class="text-xs text-slate-400 text-center py-4 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg">নির্বাচিত তারিখে এই ধারায় কোনো সিরিয়াল নেই। পরবর্তী সিরিয়াল হবে #' + suggestion.serialNo + '।</div>';
+
+  host.innerHTML = `
+    <div class="space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 class="font-bold text-slate-800 dark:text-white text-sm"><i class="fa-solid fa-list-ol mr-1.5 text-brand"></i>স্মার্ট সিরিয়াল কিউ ও স্লট বোর্ড (${esc(targetDate)})</h4>
+          <p class="text-[11px] text-slate-500">পরবর্তী সিরিয়াল: <strong>#${suggestion.serialNo}</strong> · প্রস্তাবিত স্লট: <strong>${esc(suggestion.slotLabel)}</strong></p>
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <button type="button" onclick="setChamberQueueStreamFilter('all')" class="px-2.5 py-1 text-[11px] font-semibold rounded-full ${chamberActiveQueueStream === 'all' ? 'bg-brand text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}">সব (${counts.all})</button>
+          <button type="button" onclick="setChamberQueueStreamFilter('chamber')" class="px-2.5 py-1 text-[11px] font-semibold rounded-full ${chamberActiveQueueStream === 'chamber' ? 'bg-brand text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}">চেম্বার (${counts.chamber})</button>
+          <button type="button" onclick="setChamberQueueStreamFilter('home_service')" class="px-2.5 py-1 text-[11px] font-semibold rounded-full ${chamberActiveQueueStream === 'home_service' ? 'bg-brand text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}">হোম সার্ভিস (${counts.home_service})</button>
+          <button type="button" onclick="setChamberQueueStreamFilter('referral')" class="px-2.5 py-1 text-[11px] font-semibold rounded-full ${chamberActiveQueueStream === 'referral' ? 'bg-brand text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}">রেফারেল (${counts.referral})</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">${slotCards}</div>
+
+      <div class="space-y-2">${rowsHtml}</div>
+
+      <details class="border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 bg-slate-50/50 dark:bg-slate-900/30">
+        <summary class="text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">স্লট ম্যানেজমেন্ট (নতুন স্লট যোগ / ক্যাপাসিটি দেখুন)</summary>
+        <div class="mt-2.5 space-y-2">
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-1.5">
+            <input id="chamber-new-slot-label" type="text" maxlength="60" placeholder="স্লটের নাম (যেমন: দুপুর স্লট)" class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700"/>
+            <input id="chamber-new-slot-window" type="text" maxlength="60" placeholder="সময় (যেমন: 13:00 - 15:00)" class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700"/>
+            <input id="chamber-new-slot-cap" type="number" min="1" max="500" value="20" placeholder="ক্যাপাসিটি" class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700"/>
+            <select id="chamber-new-slot-domain" class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-700">
+              <option value="all">সব ধারা</option>
+              <option value="chamber">চেম্বার</option>
+              <option value="home_service">হোম সার্ভিস</option>
+              <option value="referral">রেফারেল</option>
+            </select>
+          </div>
+          <button type="button" onclick="addChamberSerialSlotConfig()" class="btn btn-xs btn-primary">+ স্লট যোগ করুন</button>
+          <div class="flex flex-wrap gap-1.5 pt-1">
+            ${slots.map(sl => `<span class="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600">${esc(sl.label)} (${esc(sl.window)} · max ${sl.capacity}) ${slots.length > 1 ? `<button type="button" onclick="removeChamberSerialSlotConfig('${esc(sl.id)}')" class="text-rose-500 font-bold">&times;</button>` : ''}</span>`).join('')}
+          </div>
+        </div>
+      </details>
+    </div>`;
+}
+
 function renderChamberVisitData() {
   const chamberSummary = document.getElementById('chamber-summary');
   const homeSummary = document.getElementById('home-service-summary');
@@ -1860,3 +2449,6 @@ function showChamberError(message) {
   error.textContent = message;
   error.classList.remove('hidden');
 }
+
+window.refreshChamberFreePrescriptionBuilder = () => setChamberPrescriptionMode('freetext');
+window.refreshChamberMasterPrescriptionResults = () => renderChamberMasterPrescriptionResults(document.getElementById('chamber-p-master-search')?.value || '');
