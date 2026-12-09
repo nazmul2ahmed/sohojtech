@@ -18,14 +18,56 @@ let chamberSelectedPatientKey = '';
 const CHAMBER_CATEGORIES = ['Ortho', 'General', 'Procedure'];
 const HOMECARE_CATEGORIES = ['General HomeCare', 'Saline & Cannulation', 'Wound & Stitch Care', 'Catheter / NG Tube', 'Sample & Diagnostic', 'Diabetic Foot Care'];
 const ALL_CHAMBER_CATEGORIES = [...new Set([...CHAMBER_CATEGORIES, ...HOMECARE_CATEGORIES])];
-const DEFAULT_CHAMBER_REFERRAL_PARTNERS = ['উপজেলা স্বাস্থ্য কমপ্লেক্স', 'সদর হাসপাতাল', 'স্থানীয় ডায়াগনস্টিক ল্যাব', 'ফিজিওথেরাপি সেন্টার'];
+const DEFAULT_CHAMBER_REFERRAL_PARTNERS = [
+  { name: 'উপজেলা স্বাস্থ্য কমপ্লেক্স', role: 'both' },
+  { name: 'সদর হাসপাতাল', role: 'both' },
+  { name: 'স্থানীয় ডায়াগনস্টিক ল্যাব', role: 'outbound' },
+  { name: 'ফিজিওথেরাপি সেন্টার', role: 'outbound' },
+];
 const CHAMBER_CONFIG_STORAGE_KEY = 'sohojtech_chamber_custom_lists_v1';
+
+function normalizeReferralRole(role) {
+  const r = String(role || '').trim().toLowerCase();
+  if (r === 'inbound' || r === 'outbound' || r === 'both') return r;
+  return 'both';
+}
+
+function normalizeReferralPartnerList(rawList, fallbackList) {
+  const source = Array.isArray(rawList) ? rawList : fallbackList;
+  const map = new Map();
+  source.forEach(entry => {
+    if (!entry) return;
+    let name = '';
+    let role = 'both';
+    if (typeof entry === 'string') {
+      name = entry.trim();
+      role = 'both';
+    } else if (typeof entry === 'object') {
+      name = String(entry.name || entry.label || '').trim();
+      role = normalizeReferralRole(entry.role);
+    }
+    if (!name) return;
+    if (map.has(name)) {
+      const prevRole = map.get(name);
+      if (prevRole !== role) map.set(name, 'both');
+    } else {
+      map.set(name, role);
+    }
+  });
+  if (!map.size && Array.isArray(fallbackList)) {
+    fallbackList.forEach(item => {
+      const n = String(item.name || item).trim();
+      if (n) map.set(n, normalizeReferralRole(item.role));
+    });
+  }
+  return Array.from(map.entries()).map(([name, role]) => ({ name, role }));
+}
 
 function loadChamberCustomConfig() {
   const fallback = {
     chamberCategories: CHAMBER_CATEGORIES.slice(),
     homecareCategories: HOMECARE_CATEGORIES.slice(),
-    referralPartners: DEFAULT_CHAMBER_REFERRAL_PARTNERS.slice(),
+    referralPartners: normalizeReferralPartnerList(DEFAULT_CHAMBER_REFERRAL_PARTNERS, DEFAULT_CHAMBER_REFERRAL_PARTNERS),
     chamberNoteChips: CHAMBER_NOTE_CHIPS.chamber.slice(),
     homecareNoteChips: CHAMBER_NOTE_CHIPS.home_service.slice(),
   };
@@ -41,7 +83,7 @@ function loadChamberCustomConfig() {
     return {
       chamberCategories: cleanArr(parsed.chamberCategories, fallback.chamberCategories),
       homecareCategories: cleanArr(parsed.homecareCategories, fallback.homecareCategories),
-      referralPartners: cleanArr(parsed.referralPartners, fallback.referralPartners),
+      referralPartners: normalizeReferralPartnerList(parsed.referralPartners, fallback.referralPartners),
       chamberNoteChips: cleanArr(parsed.chamberNoteChips, fallback.chamberNoteChips),
       homecareNoteChips: cleanArr(parsed.homecareNoteChips, fallback.homecareNoteChips),
     };
@@ -63,54 +105,99 @@ function getChamberCategoriesForDomain(domain, extraVal) {
   return extra && !base.includes(extra) ? [...base, extra] : base.slice();
 }
 
-function getChamberReferralPartners(extraVal) {
+function getChamberReferralPartners(directionFilter, extraVal) {
   const cfg = loadChamberCustomConfig();
+  const dir = ['inbound', 'outbound'].includes(directionFilter) ? directionFilter : 'all';
+  const filtered = cfg.referralPartners
+    .filter(item => dir === 'all' || item.role === 'both' || item.role === dir)
+    .map(item => item.name);
   const extra = String(extraVal || '').trim();
-  return extra && !cfg.referralPartners.includes(extra) ? [...cfg.referralPartners, extra] : cfg.referralPartners.slice();
+  return extra && !filtered.includes(extra) ? [...filtered, extra] : filtered;
 }
 
-function addChamberListItem(listKind, inputId) {
+function addChamberListItem(listKind, inputId, roleHint) {
   const input = document.getElementById(inputId);
   if (!input) return;
   const val = String(input.value || '').trim();
-  if (!val) return toast('আগে নাম লিখুন।', 'w');
+  if (!val) return toast('আগে নাম বা নোট লিখুন।', 'w');
   const cfg = loadChamberCustomConfig();
-  const key = listKind === 'homecare'
+  const domain = (document.getElementById('chamber-service-domain') && document.getElementById('chamber-service-domain').value) || 'chamber';
+  const effectiveKind = listKind === 'note_active'
+    ? (domain === 'home_service' ? 'note_homecare' : 'note_chamber')
+    : listKind;
+
+  if (effectiveKind === 'partner_inbound' || effectiveKind === 'partner_outbound' || effectiveKind === 'partner_both' || effectiveKind === 'partner') {
+    const roleSelect = document.getElementById('new-referral-partner-role');
+    const chosenRole = normalizeReferralRole(roleHint || (effectiveKind === 'partner_inbound' ? 'inbound' : (effectiveKind === 'partner_outbound' ? 'outbound' : (roleSelect ? roleSelect.value : 'both'))));
+    const existing = cfg.referralPartners.find(item => item.name === val);
+    if (existing) {
+      existing.role = existing.role === chosenRole ? existing.role : 'both';
+    } else {
+      cfg.referralPartners.push({ name: val, role: chosenRole });
+    }
+    saveChamberCustomConfig(cfg);
+    input.value = '';
+    renderChamberReferralPartnerDatalist(val);
+    renderChamberCustomListManager();
+    toast('রেফারেল পার্টনার লিস্টে যুক্ত হয়েছে।', 's');
+    return;
+  }
+
+  const key = effectiveKind === 'homecare'
     ? 'homecareCategories'
-    : (listKind === 'partner'
-      ? 'referralPartners'
-      : (listKind === 'note_chamber'
-        ? 'chamberNoteChips'
-        : (listKind === 'note_homecare' ? 'homecareNoteChips' : 'chamberCategories')));
+    : (effectiveKind === 'note_chamber'
+      ? 'chamberNoteChips'
+      : (effectiveKind === 'note_homecare' ? 'homecareNoteChips' : 'chamberCategories'));
   if (!cfg[key].includes(val)) {
     cfg[key].push(val);
     saveChamberCustomConfig(cfg);
   }
   input.value = '';
-  const domain = (document.getElementById('chamber-service-domain') && document.getElementById('chamber-service-domain').value) || 'chamber';
-  renderChamberCategoryOptions(domain, listKind !== 'partner' ? val : '');
-  renderChamberReferralPartnerDatalist(listKind === 'partner' ? val : '');
+  if (effectiveKind === 'chamber' || effectiveKind === 'homecare') {
+    renderChamberCategoryOptions(domain, val);
+  }
   renderChamberCustomListManager();
   renderChamberNoteChips();
   toast('লিস্টে যুক্ত হয়েছে।', 's');
 }
 
-function removeChamberListItem(listKind, itemVal) {
+function removeChamberListItem(listKind, itemVal, targetRole) {
   const cfg = loadChamberCustomConfig();
+  const domain = (document.getElementById('chamber-service-domain') && document.getElementById('chamber-service-domain').value) || 'chamber';
+
+  if (listKind === 'partner_inbound' || listKind === 'partner_outbound' || listKind === 'partner') {
+    const roleToRemove = targetRole || (listKind === 'partner_inbound' ? 'inbound' : (listKind === 'partner_outbound' ? 'outbound' : 'both'));
+    const nextPartners = [];
+    cfg.referralPartners.forEach(item => {
+      if (item.name !== itemVal) {
+        nextPartners.push(item);
+        return;
+      }
+      if (item.role === 'both' && (roleToRemove === 'inbound' || roleToRemove === 'outbound')) {
+        nextPartners.push({ name: item.name, role: roleToRemove === 'inbound' ? 'outbound' : 'inbound' });
+      }
+    });
+    if (!nextPartners.length) return toast('অন্তত একটি রেফারেল পার্টনার রাখা দরকার।', 'w');
+    cfg.referralPartners = nextPartners;
+    saveChamberCustomConfig(cfg);
+    renderChamberReferralPartnerDatalist();
+    renderChamberCustomListManager();
+    toast('রেফারেল লিস্ট থেকে বাদ দেওয়া হয়েছে।', 's');
+    return;
+  }
+
   const key = listKind === 'homecare'
     ? 'homecareCategories'
-    : (listKind === 'partner'
-      ? 'referralPartners'
-      : (listKind === 'note_chamber'
-        ? 'chamberNoteChips'
-        : (listKind === 'note_homecare' ? 'homecareNoteChips' : 'chamberCategories')));
+    : (listKind === 'note_chamber'
+      ? 'chamberNoteChips'
+      : (listKind === 'note_homecare' ? 'homecareNoteChips' : 'chamberCategories'));
   const next = cfg[key].filter(x => x !== itemVal);
   if (!next.length) return toast('অন্তত একটি আইটেম রাখা দরকার।', 'w');
   cfg[key] = next;
   saveChamberCustomConfig(cfg);
-  const domain = (document.getElementById('chamber-service-domain') && document.getElementById('chamber-service-domain').value) || 'chamber';
-  renderChamberCategoryOptions(domain);
-  renderChamberReferralPartnerDatalist();
+  if (listKind === 'chamber' || listKind === 'homecare') {
+    renderChamberCategoryOptions(domain);
+  }
   renderChamberCustomListManager();
   renderChamberNoteChips();
   toast('লিস্ট থেকে বাদ দেওয়া হয়েছে।', 's');
@@ -126,7 +213,8 @@ function renderChamberReferralPartnerDatalist(preferredVal) {
     partnerInput.parentNode.appendChild(dl);
     partnerInput.setAttribute('list', 'chamber-referral-partner-options');
   }
-  const partners = getChamberReferralPartners(preferredVal || partnerInput.value);
+  const dirVal = (document.getElementById('chamber-referral-direction') && document.getElementById('chamber-referral-direction').value) || 'all';
+  const partners = getChamberReferralPartners(dirVal, preferredVal || partnerInput.value);
   dl.innerHTML = partners.map(pName => `<option value="${esc(pName)}"></option>`).join('');
 }
 
@@ -134,6 +222,9 @@ function renderChamberCustomListManager() {
   const host = document.getElementById('chamber-custom-lists-panel');
   if (!host) return;
   const cfg = loadChamberCustomConfig();
+  const inboundPartners = cfg.referralPartners.filter(x => x.role === 'inbound' || x.role === 'both');
+  const outboundPartners = cfg.referralPartners.filter(x => x.role === 'outbound' || x.role === 'both');
+
   const renderSection = (title, kind, items, inputId, placeholder) => `
     <div class="border border-slate-200 dark:border-slate-700 rounded-lg p-3">
       <div class="text-xs font-semibold text-slate-700 dark:text-slate-200 mb-2">${esc(title)}</div>
@@ -151,11 +242,36 @@ function renderChamberCustomListManager() {
           </span>`).join('')}
       </div>
     </div>`;
+
+  const renderPartnerRoleBox = (title, roleKey, listItems, inputId, placeholder) => `
+    <div class="border border-slate-200 dark:border-slate-700 rounded-lg p-3">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <span class="text-xs font-semibold text-slate-700 dark:text-slate-200">${esc(title)}</span>
+        <span class="text-[10px] text-slate-400">উভয় দিকেও রাখা যায়</span>
+      </div>
+      <div class="flex gap-2 mb-2">
+        <input id="${inputId}" type="text" placeholder="${esc(placeholder)}"
+          class="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+        <button type="button" onclick="addChamberListItem('${roleKey === 'inbound' ? 'partner_inbound' : 'partner_outbound'}', '${inputId}', '${roleKey}')"
+          class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-brand text-white">যোগ</button>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        ${listItems.map(p => `
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+            ${esc(p.name)}${p.role === 'both' ? ' <em class="not-italic text-[10px] text-indigo-600 dark:text-indigo-300">(উভয়)</em>' : ''}
+            <button type="button" onclick="removeChamberListItem('${roleKey === 'inbound' ? 'partner_inbound' : 'partner_outbound'}', '${esc(p.name)}', '${roleKey}')" class="text-rose-500 hover:text-rose-700 font-bold" title="বাদ দিন">&times;</button>
+          </span>`).join('')}
+      </div>
+    </div>`;
+
   host.innerHTML = `
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
       ${renderSection('চেম্বার সার্ভিস ক্যাটাগরি', 'chamber', cfg.chamberCategories, 'new-chamber-cat-input', 'যেমন: Dental, Eye')}
       ${renderSection('হোম সার্ভিস লিস্ট', 'homecare', cfg.homecareCategories, 'new-homecare-cat-input', 'যেমন: Nebulization')}
-      ${renderSection('রেফারেল পার্টনার লিস্ট', 'partner', cfg.referralPartners, 'new-referral-partner-input', 'ডাক্তার/ক্লিনিক/ল্যাব নাম')}
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+      ${renderPartnerRoleBox('ইনবাউন্ড রেফারেল লিস্ট (যাদের থেকে আসে)', 'inbound', inboundPartners, 'new-inbound-partner-input', 'ডাক্তার / ক্লিনিক / হাসপাতালের নাম')}
+      ${renderPartnerRoleBox('আউটগোয়িং রেফারেল লিস্ট (যাদের কাছে পাঠানো হয়)', 'outbound', outboundPartners, 'new-outbound-partner-input', 'হাসপাতাল / ল্যাব / কনসালট্যান্টের নাম')}
     </div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
       ${renderSection('দ্রুত নোট (চেম্বার)', 'note_chamber', cfg.chamberNoteChips, 'new-chamber-note-input', 'যেমন: BP Check, Follow-up 7d')}
@@ -270,6 +386,12 @@ function renderChamberModule() {
           <div class="sm:col-span-2">
             <label class="block text-xs font-semibold text-slate-500 mb-1">দ্রুত নোট</label>
             <div id="chamber-note-chips" class="flex flex-wrap gap-1.5 mb-2"></div>
+            <div class="flex gap-2 mb-2">
+              <input id="chamber-quick-note-add-input" type="text" maxlength="80" placeholder="নতুন দ্রুত নোট যোগ করুন (যেমন: BP Normal, Dressing)"
+                class="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+              <button type="button" onclick="addChamberListItem('note_active', 'chamber-quick-note-add-input')"
+                class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 dark:bg-slate-600 text-white hover:opacity-95">+ নোট যোগ</button>
+            </div>
             <textarea id="chamber-note" rows="2" maxlength="1000" placeholder="সংক্ষিপ্ত নোট (ঐচ্ছিক)"
               class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"></textarea>
           </div>
@@ -483,6 +605,7 @@ function onChamberReferralDirectionChange(direction){
     if(note) note.value = '';
   } else {
     wrap.classList.remove('hidden');
+    renderChamberReferralPartnerDatalist();
   }
 }
 
