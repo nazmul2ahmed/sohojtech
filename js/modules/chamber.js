@@ -24,7 +24,41 @@ const DEFAULT_CHAMBER_REFERRAL_PARTNERS = [
   { name: 'স্থানীয় ডায়াগনস্টিক ল্যাব', role: 'outbound' },
   { name: 'ফিজিওথেরাপি সেন্টার', role: 'outbound' },
 ];
+const DEFAULT_CHAMBER_VITALS_FIELDS = [
+  { key: 'BP', label: 'BP', placeholder: '120/80 mmHg' },
+  { key: 'Pulse', label: 'Pulse', placeholder: '76 /min' },
+  { key: 'Temp', label: 'Temp', placeholder: '98.4 °F' },
+  { key: 'SpO2', label: 'SpO2', placeholder: '98%' },
+  { key: 'RBS', label: 'RBS', placeholder: 'mmol/L বা mg/dL' },
+];
 const CHAMBER_CONFIG_STORAGE_KEY = 'sohojtech_chamber_custom_lists_v1';
+
+function normalizeVitalsFieldsList(rawList) {
+  const source = Array.isArray(rawList) ? rawList : DEFAULT_CHAMBER_VITALS_FIELDS;
+  const seen = new Set();
+  const out = [];
+  source.forEach(item => {
+    if (!item) return;
+    let label = '';
+    let placeholder = '';
+    if (typeof item === 'string') {
+      label = item.trim();
+    } else if (typeof item === 'object') {
+      label = String(item.label || item.key || item.name || '').trim();
+      placeholder = String(item.placeholder || '').trim();
+    }
+    if (!label) return;
+    const normKey = label.toLowerCase();
+    if (seen.has(normKey)) return;
+    seen.add(normKey);
+    out.push({
+      key: label,
+      label,
+      placeholder: placeholder || `${label} মান`,
+    });
+  });
+  return out.length ? out : DEFAULT_CHAMBER_VITALS_FIELDS.map(x => ({ ...x }));
+}
 
 function normalizeReferralRole(role) {
   const r = String(role || '').trim().toLowerCase();
@@ -70,6 +104,7 @@ function loadChamberCustomConfig() {
     referralPartners: normalizeReferralPartnerList(DEFAULT_CHAMBER_REFERRAL_PARTNERS, DEFAULT_CHAMBER_REFERRAL_PARTNERS),
     chamberNoteChips: CHAMBER_NOTE_CHIPS.chamber.slice(),
     homecareNoteChips: CHAMBER_NOTE_CHIPS.home_service.slice(),
+    vitalsFields: normalizeVitalsFieldsList(DEFAULT_CHAMBER_VITALS_FIELDS),
   };
   try {
     const raw = localStorage.getItem(CHAMBER_CONFIG_STORAGE_KEY);
@@ -86,6 +121,7 @@ function loadChamberCustomConfig() {
       referralPartners: normalizeReferralPartnerList(parsed.referralPartners, fallback.referralPartners),
       chamberNoteChips: cleanArr(parsed.chamberNoteChips, fallback.chamberNoteChips),
       homecareNoteChips: cleanArr(parsed.homecareNoteChips, fallback.homecareNoteChips),
+      vitalsFields: normalizeVitalsFieldsList(parsed.vitalsFields),
     };
   } catch (_) {
     return fallback;
@@ -126,6 +162,26 @@ function addChamberListItem(listKind, inputId, roleHint) {
     ? (domain === 'home_service' ? 'note_homecare' : 'note_chamber')
     : listKind;
 
+  if (effectiveKind === 'vitals_field') {
+    const phInput = document.getElementById('new-vitals-placeholder-input') || document.getElementById('chamber-quick-vital-ph');
+    const phVal = phInput ? String(phInput.value || '').trim() : '';
+    const exists = cfg.vitalsFields.some(f => f.label.toLowerCase() === val.toLowerCase());
+    if (!exists) {
+      cfg.vitalsFields.push({
+        key: val,
+        label: val,
+        placeholder: phVal || `${val} মান`,
+      });
+      saveChamberCustomConfig(cfg);
+    }
+    input.value = '';
+    if (phInput) phInput.value = '';
+    renderChamberVitalsFields();
+    renderChamberCustomListManager();
+    toast('নতুন ভাইটালস ফিল্ড যুক্ত হয়েছে।', 's');
+    return;
+  }
+
   if (effectiveKind === 'partner_inbound' || effectiveKind === 'partner_outbound' || effectiveKind === 'partner_both' || effectiveKind === 'partner') {
     const roleSelect = document.getElementById('new-referral-partner-role');
     const chosenRole = normalizeReferralRole(roleHint || (effectiveKind === 'partner_inbound' ? 'inbound' : (effectiveKind === 'partner_outbound' ? 'outbound' : (roleSelect ? roleSelect.value : 'both'))));
@@ -164,6 +220,17 @@ function addChamberListItem(listKind, inputId, roleHint) {
 function removeChamberListItem(listKind, itemVal, targetRole) {
   const cfg = loadChamberCustomConfig();
   const domain = (document.getElementById('chamber-service-domain') && document.getElementById('chamber-service-domain').value) || 'chamber';
+
+  if (listKind === 'vitals_field') {
+    const nextFields = cfg.vitalsFields.filter(f => f.label !== itemVal);
+    if (!nextFields.length) return toast('অন্তত একটি ভাইটালস ফিল্ড রাখা দরকার।', 'w');
+    cfg.vitalsFields = nextFields;
+    saveChamberCustomConfig(cfg);
+    renderChamberVitalsFields();
+    renderChamberCustomListManager();
+    toast('ভাইটালস ফিল্ড বাদ দেওয়া হয়েছে।', 's');
+    return;
+  }
 
   if (listKind === 'partner_inbound' || listKind === 'partner_outbound' || listKind === 'partner') {
     const roleToRemove = targetRole || (listKind === 'partner_inbound' ? 'inbound' : (listKind === 'partner_outbound' ? 'outbound' : 'both'));
@@ -276,6 +343,27 @@ function renderChamberCustomListManager() {
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
       ${renderSection('দ্রুত নোট (চেম্বার)', 'note_chamber', cfg.chamberNoteChips, 'new-chamber-note-input', 'যেমন: BP Check, Follow-up 7d')}
       ${renderSection('দ্রুত নোট (হোম কেয়ার)', 'note_homecare', cfg.homecareNoteChips, 'new-homecare-note-input', 'যেমন: Dressing Done, Catheter Ok')}
+    </div>
+    <div class="border border-slate-200 dark:border-slate-700 rounded-lg p-3 mt-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <span class="text-xs font-semibold text-slate-700 dark:text-slate-200">ভাইটালস ফিল্ড কাস্টমাইজেশন (চিকিৎসকের প্রয়োজন অনুযায়ী)</span>
+        <span class="text-[11px] text-slate-400">BP, Pulse, Temp, SpO2, RBS সহ যেকোনো ফিল্ড তৈরি বা বাদ দিন</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
+        <input id="new-vitals-field-input" type="text" maxlength="40" placeholder="ফিল্ডের নাম (যেমন: Weight, BMI)"
+          class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+        <input id="new-vitals-placeholder-input" type="text" maxlength="40" placeholder="প্লেসহোল্ডার / একক (যেমন: kg)"
+          class="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+        <button type="button" onclick="addChamberListItem('vitals_field', 'new-vitals-field-input')"
+          class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-brand text-white">ফিল্ড যোগ</button>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        ${(cfg.vitalsFields || []).map(f => `
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+            ${esc(f.label)}${f.placeholder ? ` <span class="text-slate-400">(${esc(f.placeholder)})</span>` : ''}
+            <button type="button" onclick="removeChamberListItem('vitals_field', '${esc(f.label)}')" class="text-rose-500 hover:text-rose-700 font-bold" title="ফিল্ড বাদ দিন">&times;</button>
+          </span>`).join('')}
+      </div>
     </div>`;
 }
 const CHAMBER_NOTE_CHIPS = {
@@ -381,7 +469,21 @@ function renderChamberModule() {
           </div>
             <div><label class="block text-xs font-semibold text-slate-500 mb-1">স্ট্যাটাস</label><select id="chamber-status" onchange="this.dataset.manualTouch='1'" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"><option value="Completed">সম্পন্ন (Completed)</option><option value="Scheduled">শিডিউলড (Scheduled)</option><option value="Cancelled">বাতিল (Cancelled)</option></select></div>
             <div class="sm:col-span-2"><label class="block text-xs font-semibold text-slate-500 mb-1">ঠিকানা / হোম ভিজিট লোকেশন</label><input id="chamber-address" type="text" maxlength="300" placeholder="গ্রাম / মহল্লা / বাড়ি বা লোকেশন" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>
-            <div><label class="block text-xs font-semibold text-slate-500 mb-1">ভাইটালস</label><input id="chamber-vitals" type="text" maxlength="200" placeholder="BP, Pulse, Temp, SpO2, RBS" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>
+            <div class="sm:col-span-2 border border-slate-200 dark:border-slate-700 rounded-lg p-3 bg-slate-50/70 dark:bg-slate-900/30 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label class="text-xs font-semibold text-slate-600 dark:text-slate-300"><i class="fa-solid fa-heart-pulse mr-1 text-rose-500"></i>ভাইটালস (আলাদা ফিল্ড)</label>
+                <span class="text-[11px] text-slate-400">চিকিৎসকের প্রয়োজন অনুযায়ী ফিল্ড যোগ ও বাদ দেওয়া যায়</span>
+              </div>
+              <div id="chamber-vitals-fields-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2"></div>
+              <div class="flex flex-wrap gap-2 pt-1">
+                <input id="chamber-quick-vital-name" type="text" maxlength="40" placeholder="নতুন ফিল্ডের নাম (যেমন: Weight, RR)"
+                  class="flex-1 min-w-[150px] px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+                <input id="chamber-quick-vital-ph" type="text" maxlength="40" placeholder="উদাহরণ/একক (ঐচ্ছিক, যেমন: kg)"
+                  class="w-40 px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+                <button type="button" onclick="addChamberListItem('vitals_field', 'chamber-quick-vital-name')"
+                  class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 dark:bg-slate-600 text-white hover:opacity-95">+ ফিল্ড যোগ</button>
+              </div>
+            </div>
             <div><label class="block text-xs font-semibold text-slate-500 mb-1">ডায়াগনসিস / প্রসিডিউর</label><input id="chamber-diagnosis" type="text" maxlength="250" placeholder="প্রাথমিক ডায়াগনসিস বা প্রসিডিউর" class="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/></div>
           <div class="sm:col-span-2">
             <label class="block text-xs font-semibold text-slate-500 mb-1">দ্রুত নোট</label>
@@ -581,6 +683,157 @@ function renderChamberNoteChips() {
       <button type="button" onclick="removeChamberListItem('${chipKind}', '${esc(chip)}')" class="pr-1.5 pl-0.5 py-1 text-[11px] text-slate-400 hover:text-rose-600" title="দ্রুত নোট বাদ দিন">&times;</button>
     </span>`)
     .join('');
+}
+
+
+function chamberVitalsDomId(label) {
+  const clean = String(label || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  if (clean) return `chamber-vital-${clean}`;
+  let h = 0;
+  for (let i = 0; i < String(label).length; i++) h = ((h << 5) - h + String(label).charCodeAt(i)) | 0;
+  return `chamber-vital-f_${Math.abs(h)}`;
+}
+
+function renderChamberVitalsFields(initialMapOrText) {
+  const host = document.getElementById('chamber-vitals-fields-grid');
+  if (!host) return;
+  const currentValues = readChamberVitalsValues(initialMapOrText);
+  const cfg = loadChamberCustomConfig();
+  const fields = cfg.vitalsFields || DEFAULT_CHAMBER_VITALS_FIELDS;
+
+  host.innerHTML = fields.map(f => {
+    const id = chamberVitalsDomId(f.label);
+    const val = currentValues[f.label] || '';
+    return `
+      <div>
+        <label for="${id}" class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">${esc(f.label)}</label>
+        <input id="${id}" data-vital-label="${esc(f.label)}" type="text" maxlength="80" value="${esc(val)}"
+          placeholder="${esc(f.placeholder || f.label)}"
+          class="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-white"/>
+      </div>`;
+  }).join('');
+}
+
+function parseLegacyVitalsText(vitalsText) {
+  const map = {};
+  const raw = String(vitalsText || '').trim();
+  if (!raw) return map;
+  raw.split(/[·|;/,\n]+/).forEach(part => {
+    const chunk = part.trim();
+    if (!chunk) return;
+    const colonIdx = chunk.indexOf(':');
+    if (colonIdx > 0) {
+      const k = chunk.slice(0, colonIdx).trim();
+      const v = chunk.slice(colonIdx + 1).trim();
+      if (k && v) map[k] = v;
+    }
+  });
+  return map;
+}
+
+function readChamberVitalsValues(seedInput) {
+  const result = {};
+  if (seedInput && typeof seedInput === 'object') {
+    Object.entries(seedInput).forEach(([k, v]) => {
+      const cleanK = String(k || '').trim();
+      const cleanV = String(v || '').trim();
+      if (cleanK && cleanV) result[cleanK] = cleanV;
+    });
+  } else if (typeof seedInput === 'string' && seedInput.trim()) {
+    Object.assign(result, parseLegacyVitalsText(seedInput));
+  }
+  const inputs = document.querySelectorAll('#chamber-vitals-fields-grid [data-vital-label]');
+  if (inputs && inputs.length) {
+    inputs.forEach(el => {
+      const lbl = String(el.getAttribute('data-vital-label') || '').trim();
+      const val = String(el.value || '').trim();
+      if (lbl) result[lbl] = val;
+    });
+  }
+  return result;
+}
+
+function setChamberVitalsFromVisit(visit) {
+  const map = {};
+  if (visit && visit.vitalsMap && typeof visit.vitalsMap === 'object') {
+    Object.entries(visit.vitalsMap).forEach(([k, v]) => {
+      const cleanK = String(k || '').trim();
+      const cleanV = String(v || '').trim();
+      if (cleanK && cleanV) map[cleanK] = cleanV;
+    });
+  }
+  if (visit && visit.vitals) {
+    const parsed = parseLegacyVitalsText(visit.vitals);
+    Object.entries(parsed).forEach(([k, v]) => {
+      if (!map[k]) map[k] = v;
+    });
+  }
+  const cfg = loadChamberCustomConfig();
+  const existingLabels = new Set((cfg.vitalsFields || []).map(f => f.label.toLowerCase()));
+  let addedExtra = false;
+  Object.keys(map).forEach(k => {
+    if (!existingLabels.has(k.toLowerCase()) && map[k]) {
+      cfg.vitalsFields.push({ key: k, label: k, placeholder: `${k} মান` });
+      existingLabels.add(k.toLowerCase());
+      addedExtra = true;
+    }
+  });
+  if (addedExtra) saveChamberCustomConfig(cfg);
+  renderChamberVitalsFields();
+  const host = document.getElementById('chamber-vitals-fields-grid');
+  if (!host) return;
+  const inputs = host.querySelectorAll('[data-vital-label]');
+  inputs.forEach(el => {
+    const lbl = String(el.getAttribute('data-vital-label') || '').trim();
+    const matchedKey = Object.keys(map).find(mk => mk.toLowerCase() === lbl.toLowerCase());
+    el.value = matchedKey ? map[matchedKey] : '';
+  });
+  if (!Object.keys(map).length && visit && visit.vitals) {
+    const firstInput = host.querySelector('[data-vital-label]');
+    if (firstInput) firstInput.value = String(visit.vitals).trim();
+  }
+}
+
+function clearChamberVitalsFields() {
+  const host = document.getElementById('chamber-vitals-fields-grid');
+  if (!host) return;
+  host.querySelectorAll('[data-vital-label]').forEach(el => { el.value = ''; });
+}
+
+function collectChamberVitalsPayload() {
+  const cfg = loadChamberCustomConfig();
+  const fields = cfg.vitalsFields || DEFAULT_CHAMBER_VITALS_FIELDS;
+  const host = document.getElementById('chamber-vitals-fields-grid');
+  const vitalsMap = {};
+  const parts = [];
+
+  if (host && host.querySelectorAll('[data-vital-label]').length) {
+    fields.forEach(f => {
+      const el = document.getElementById(chamberVitalsDomId(f.label));
+      const val = el ? String(el.value || '').trim() : '';
+      if (val) {
+        vitalsMap[f.label] = val;
+        parts.push(`${f.label}: ${val}`);
+      }
+    });
+    host.querySelectorAll('[data-vital-label]').forEach(el => {
+      const lbl = String(el.getAttribute('data-vital-label') || '').trim();
+      const val = String(el.value || '').trim();
+      if (lbl && val && !vitalsMap[lbl]) {
+        vitalsMap[lbl] = val;
+        parts.push(`${lbl}: ${val}`);
+      }
+    });
+  } else {
+    const legacyEl = document.getElementById('chamber-vitals');
+    const legacyVal = legacyEl ? String(legacyEl.value || '').trim() : '';
+    if (legacyVal) parts.push(legacyVal);
+  }
+
+  return {
+    vitals: parts.join(' · '),
+    vitalsMap,
+  };
 }
 
 function chamberVisitStatus(v){const x=String((v&&v.status)||"").trim();return ["Scheduled","Completed","Cancelled"].includes(x)?x:"Completed";}
@@ -1263,7 +1516,7 @@ function editChamberVisit(visitId) {
     renderChamberCategoryOptions(editDomain, visit.category || '');
     {const e=document.getElementById("chamber-status");if(e){e.value=chamberVisitStatus(visit);delete e.dataset.manualTouch;}}
     const _ad=document.getElementById("chamber-address");if(_ad)_ad.value=visit.address||"";
-    const _vt=document.getElementById("chamber-vitals");if(_vt)_vt.value=visit.vitals||"";
+    setChamberVitalsFromVisit(visit);
     const _dg=document.getElementById("chamber-diagnosis");if(_dg)_dg.value=visit.diagnosis||"";
     const _st=document.getElementById("chamber-status");if(_st){_st.value=chamberVisitStatus(visit);delete _st.dataset.manualTouch;}
     document.getElementById('chamber-note').value = visit.note || '';
@@ -1326,9 +1579,11 @@ function cancelChamberEdit() {
     document.getElementById('chamber-service-domain').value = 'chamber';
     renderChamberCategoryOptions('chamber', 'Ortho');
     {const e=document.getElementById("chamber-status");if(e){e.value="Completed";delete e.dataset.manualTouch;}}
-    ["chamber-address","chamber-vitals","chamber-diagnosis"].forEach(id=>{const el=document.getElementById(id);if(el)el.value="";});
+    ["chamber-address","chamber-diagnosis"].forEach(id=>{const el=document.getElementById(id);if(el)el.value="";});
+    clearChamberVitalsFields();
     const _st=document.getElementById("chamber-status");if(_st){_st.value="Completed";delete _st.dataset.manualTouch;}
     document.getElementById('chamber-note').value = '';
+    clearChamberVitalsFields();
     const refDirEl = document.getElementById('chamber-referral-direction');
     if (refDirEl) refDirEl.value = 'none';
     onChamberReferralDirectionChange('none');
@@ -1375,7 +1630,9 @@ async function saveChamberVisit(sendToPos) {
   const category = document.getElementById('chamber-category').value;
   const status = chamberVisitStatus({ status: document.getElementById("chamber-status")?.value });
     const address = (document.getElementById("chamber-address")?.value || "").trim();
-    const vitals = (document.getElementById("chamber-vitals")?.value || "").trim();
+    const vitalsPayload = collectChamberVitalsPayload();
+    const vitals = vitalsPayload.vitals;
+    const vitalsMap = vitalsPayload.vitalsMap;
     const diagnosis = (document.getElementById("chamber-diagnosis")?.value || "").trim();
     const note = document.getElementById('chamber-note').value.trim();
   const followUpDate = document.getElementById('chamber-followup').value;
@@ -1411,6 +1668,7 @@ async function saveChamberVisit(sendToPos) {
         status,
         address,
         vitals,
+        vitalsMap,
         diagnosis,
         note,
         followUpDate,
